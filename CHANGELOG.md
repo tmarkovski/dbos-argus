@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.43] - 2026-12-19
+
+> **Tested against DBOS 3.9.0.** See `tested_dbos_version` in `GET /version` and `dbos-argus --version`. Argus tracks the latest DBOS schema and does not aim for backward compatibility; the dev fixture now requires `dbos>=3.9.0,<4`. The minimum DBOS schema revision is unchanged (109), so any database that 0.0.41 can read still works.
+
+### Changed
+- Schema snapshot regenerated against DBOS 3.9.0, which covers the drift
+  reports for DBOS 3.8.0 and 3.9.0. DBOS added durable objects: the
+  `durable_object_state` table, `object_name` and `object_id` columns on
+  `workflow_status` and `workflow_schedules`, and
+  `workflow_schedules.queue_partition_key`. Argus does not read any of them,
+  so they are recorded as untracked (`argus: false`) and there is no change
+  to the REST/realtime payloads or the console. The sample app and the demo
+  image move to DBOS 3.9.0.
+  ([#40](https://github.com/tmarkovski/dbos-argus/issues/40),
+  [#41](https://github.com/tmarkovski/dbos-argus/issues/41))
+
 ## [0.0.42] - 2026-11-27
 
 > **Tested against DBOS 3.7.0.** See `tested_dbos_version` in `GET /version` and `dbos-argus --version`. Argus tracks the latest DBOS schema and does not aim for backward compatibility; the dev fixture now requires `dbos>=3.7.0,<4`. The minimum DBOS schema revision is unchanged (109), so any database that 0.0.41 can read still works.
@@ -989,7 +1005,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Workflow detail page with parent/child family DFS view, step timelines, lazy-loaded outputs, and `DBOS.sleep` / `DBOS.setEvent` decoding.
 - Single-stage Docker image at `tmarkovski/dbos-argus`, multi-arch (amd64/arm64), installed straight from PyPI.
 
-[Unreleased]: https://github.com/tmarkovski/dbos-argus/compare/v0.0.42...HEAD
+[Unreleased]: https://github.com/tmarkovski/dbos-argus/compare/v0.0.43...HEAD
+[0.0.43]: https://github.com/tmarkovski/dbos-argus/releases/tag/v0.0.43
 [0.0.42]: https://github.com/tmarkovski/dbos-argus/releases/tag/v0.0.42
 [0.0.41]: https://github.com/tmarkovski/dbos-argus/releases/tag/v0.0.41
 [0.0.40]: https://github.com/tmarkovski/dbos-argus/releases/tag/v0.0.40

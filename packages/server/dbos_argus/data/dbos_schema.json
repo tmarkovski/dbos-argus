@@ -1,7 +1,7 @@
 {
   "schema": "dbos",
   "meta": {
-    "dbos_version": "3.7.0",
+    "dbos_version": "3.9.0",
     "note": "Full DBOS Postgres schema. `argus: true` columns are the ones the Argus backend actively reads — diff_schemas filters to those at runtime. The CI watchdog (.github/workflows/dbos-schema-watch.yml) regenerates this file against newly released DBOS versions and opens an issue when anything changes."
   },
   "tables": [
@@ -19,6 +19,18 @@
       "name": "dbos_migrations",
       "columns": [
         {"name": "version", "data_type": "bigint", "argus": false}
+      ]
+    },
+    {
+      "name": "durable_object_state",
+      "columns": [
+        {"name": "application_name", "data_type": "text", "argus": false},
+        {"name": "object_name", "data_type": "text", "argus": false},
+        {"name": "object_id", "data_type": "text", "argus": false},
+        {"name": "key", "data_type": "text", "argus": false},
+        {"name": "value", "data_type": "text", "argus": false},
+        {"name": "serialization", "data_type": "text", "argus": false},
+        {"name": "updated_at", "data_type": "bigint", "argus": false}
       ]
     },
     {
@@ -152,7 +164,10 @@
         {"name": "automatic_backfill", "data_type": "boolean", "argus": true},
         {"name": "cron_timezone", "data_type": "text", "argus": true},
         {"name": "queue_name", "data_type": "text", "argus": true},
-        {"name": "application_name", "data_type": "text", "argus": false}
+        {"name": "application_name", "data_type": "text", "argus": false},
+        {"name": "object_name", "data_type": "text", "argus": false},
+        {"name": "object_id", "data_type": "text", "argus": false},
+        {"name": "queue_partition_key", "data_type": "text", "argus": false}
       ]
     },
     {
@@ -199,7 +214,9 @@
         {"name": "creator_xid", "data_type": "text", "argus": false},
         {"name": "suspend_key", "data_type": "text", "argus": false},
         {"name": "archive_pending", "data_type": "boolean", "argus": false},
-        {"name": "result_waiter_ids", "data_type": "ARRAY", "argus": false}
+        {"name": "result_waiter_ids", "data_type": "ARRAY", "argus": false},
+        {"name": "object_name", "data_type": "text", "argus": false},
+        {"name": "object_id", "data_type": "text", "argus": false}
       ]
     }
   ]
