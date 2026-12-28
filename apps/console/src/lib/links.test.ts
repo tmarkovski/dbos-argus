@@ -17,6 +17,10 @@ describe("links", () => {
     expect(decodeURIComponent(run.pathname)).toBe(`/runs/${id}/`);
     expect(run.searchParams.get("view")).toBe("graph");
 
+    const step = parse(runHref("a", null, { run: "a/b&c", step: 0 }));
+    expect(Object.fromEntries(step.searchParams)).toEqual({ run: "a/b&c", step: "0" });
+    expect(runHref("a", null, { run: "b", step: null })).toBe("#/runs/a/?run=b");
+
     const page = parse(workflowHref("jobs/nightly?#1", "30d"));
     expect(decodeURIComponent(page.pathname.split("/")[2])).toBe("jobs/nightly?#1");
     expect(page.searchParams.get("range")).toBe("30d");

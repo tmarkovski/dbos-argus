@@ -2,16 +2,22 @@
 import type {
   Activity,
   FailureGroup,
+  FamilyRun,
   Live,
   LiveRun,
   Overview,
   OverviewMessage,
+  Phase,
   QueueLimits,
   QueueState,
+  RunDetail,
+  RunEvent,
   RunFold,
+  RunMessage,
   RunRow,
   RunSection,
   RunStats,
+  RunStep,
   ScheduleActivity,
   VersionUse,
   WaitingGroup,
@@ -286,4 +292,149 @@ export const section = (s: Partial<RunSection> = {}): RunSection => ({
   runs: [],
   folds: [],
   ...s,
+});
+
+// --- one run and its family ----------------------------------------------------------
+
+/** When the first run of a family was queued. */
+export const START = NOW - HOUR;
+/** Seconds after that, as the server writes it. */
+export const at = (seconds: number) => new Date(START + seconds * SECOND).toISOString();
+
+export type Sketch = {
+  name?: string;
+  parent?: string;
+  /** When it was queued, picked up, and over. */
+  at: [queued: number, began: number | null, ended: number | null];
+  status?: string;
+  steps?: [name: string, from: number, to: number, more?: Partial<RunStep>][];
+  more?: Partial<FamilyRun>;
+};
+
+/** Runs by ID with their times in seconds after `START`, and with the phases the server
+ * would read from their steps. */
+export function family(sketches: Record<string, Sketch>, more: Partial<RunDetail> = {}): RunDetail {
+  const ids = Object.keys(sketches);
+  const runs = ids.map((id) => familyRun(id, sketches[id]));
+  const [first] = runs;
+  return {
+    workflow_id: first.workflow_id,
+    parent_workflow_id: null,
+    name: first.name,
+    status: first.status,
+    started_at: first.started_at,
+    updated_at: first.updated_at,
+    completed_at: first.completed_at,
+    family: runs,
+    steps: ids.flatMap((id) => stepsOf(id, sketches[id])),
+    events: [],
+    streams: [],
+    forks: [],
+    messages: [],
+    usual: {},
+    latest_version: "1.45.0",
+    ...more,
+  };
+}
+
+function familyRun(id: string, sketch: Sketch): FamilyRun {
+  const [queued, began, ended] = sketch.at;
+  const status = sketch.status ?? (ended !== null ? "SUCCESS" : began === null ? "ENQUEUED" : "PENDING");
+  return {
+    workflow_id: id,
+    parent_workflow_id: sketch.parent ?? null,
+    name: sketch.name ?? id,
+    status,
+    queue_name: null,
+    executor_id: null,
+    schedule_name: null,
+    attributes: null,
+    recovery_attempts: began === null ? 0 : 1,
+    workflow_timeout_ms: null,
+    deadline_at: null,
+    delay_until: null,
+    application_version: "1.45.0",
+    priority: 0,
+    deduplication_id: null,
+    queue_partition_key: null,
+    forked_from: null,
+    authenticated_user: null,
+    assumed_role: null,
+    class_name: null,
+    config_name: null,
+    created_at: at(queued),
+    dispatched_at: began === null ? null : at(began),
+    started_at: at(began ?? queued),
+    updated_at: at(ended ?? began ?? queued),
+    completed_at: ended === null ? null : at(ended),
+    depth: sketch.parent ? 1 : 0,
+    has_input: true,
+    has_output: status === "SUCCESS",
+    has_error: status === "ERROR",
+    label: null,
+    error_type: null,
+    error_message: null,
+    wait: null,
+    phases: phasesOf(sketch),
+    ...sketch.more,
+  };
+}
+
+const stepsOf = (id: string, { steps = [] }: Sketch): RunStep[] =>
+  steps.map(([function_name, from, to, more], i) => ({
+    workflow_id: id,
+    function_id: i + 1,
+    function_name,
+    has_output: true,
+    has_error: false,
+    child_workflow_id: null,
+    started_at: at(from),
+    completed_at: at(to),
+    event_key: null,
+    sleep_requested_ms: null,
+    error_type: null,
+    error_message: null,
+    ...more,
+  }));
+
+function phasesOf({ at: [queued, began, ended], status, steps = [], more = {} }: Sketch): Phase[] {
+  const ms = (seconds: number | null) => (seconds === null ? null : START + seconds * SECOND);
+  const phase = (kind: Phase["kind"], from: number, to: number | null, function_id: number | null = null) =>
+    ({ kind, start_ms: ms(from) as number, end_ms: ms(to), function_id }) satisfies Phase;
+  const out: Phase[] = [];
+  if (began === null || began > queued) out.push(phase("queued", queued, began));
+  if (began === null) return out;
+  let last = began;
+  steps.forEach(([name, from, to, step], i) => {
+    const waits = ["DBOS.sleep", "DBOS.recv", "DBOS.getEvent"].includes(name);
+    const kind = step?.has_error ? "failed" : waits ? "wait" : name === "DBOS.getResult" ? "child" : "work";
+    out.push(phase(kind, from, to, step?.function_id ?? i + 1));
+    last = to;
+  });
+  if (ended === null) out.push(phase(more.wait ? "wait" : "running", last, null));
+  else if (steps.length === 0) out.push(phase(status === "ERROR" ? "failed" : "work", began, ended));
+  return out;
+}
+
+export const event = (workflow_id: string, key: string, sets: [seconds: number, value: unknown][]): RunEvent => {
+  const history = sets.map(([seconds, value], i) => ({
+    function_id: 100 + i,
+    value: JSON.stringify(value),
+    serialization: null,
+    value_decoded: JSON.stringify(value),
+    completed_at: at(seconds),
+  }));
+  const { value, serialization, value_decoded } = history[history.length - 1];
+  return { workflow_id, key, value, serialization, value_decoded, history };
+};
+
+export const message = (workflow_id: string, m: Partial<RunMessage> = {}): RunMessage => ({
+  message_id: "message-1",
+  workflow_id,
+  topic: null,
+  text: '"hello"',
+  value_decoded: '"hello"',
+  created_at: at(0),
+  consumed: false,
+  ...m,
 });

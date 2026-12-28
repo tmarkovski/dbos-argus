@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { HOUR, limits, live, liveRun, MINUTE, NOW, queue, SECOND, version, waiting } from "./fixtures.js";
-import { lanes, limitsInWords, queueRows, rateLimit, waitingInShort, whyWaiting } from "./queues.js";
+import {
+  laneOf,
+  lanes,
+  limitsInWords,
+  queueRows,
+  rateLimit,
+  waitingInShort,
+  whyWaiting,
+} from "./queues.js";
 
 const only = (l: Parameters<typeof live>[0]) => lanes(live(l), NOW)[0];
 const OLD = { version: "1.44.1", latest_version: "1.45.0" };
@@ -123,6 +131,23 @@ describe("why runs wait", () => {
     });
     expect(lane.runs.map((r) => r.workflow_id)).toEqual(["a", "b", "c"]);
   });
+});
+
+it("finds the lane a run waits in", () => {
+  const all = lanes(
+    live({
+      queues: [queue()],
+      waiting: [
+        waiting({ partition: "eu" }),
+        waiting({ partition: "us" }),
+        waiting({ partition: "us", version: "1.44.0" }),
+      ],
+    }),
+    NOW,
+  );
+  const run = { queue_name: "billing", queue_partition_key: "us", application_version: "1.44.0" };
+  expect(laneOf(all, run)).toMatchObject({ partition: "us", version: "1.44.0" });
+  expect(laneOf(all, { ...run, queue_name: "emails" })).toBeNull();
 });
 
 describe("queues in one line", () => {

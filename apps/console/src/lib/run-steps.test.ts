@@ -1,0 +1,58 @@
+import { expect, it } from "vitest";
+import { buildFamily, type Run } from "./family.js";
+import { family, NOW, SECOND, START, type Sketch } from "./fixtures.js";
+import { stepItems } from "./run-steps.js";
+
+const starts = (child: string) => ({ child_workflow_id: child });
+const list = (sketches: Record<string, Sketch>, now = NOW) =>
+  stepItems(buildFamily(family(sketches)).get(Object.keys(sketches)[0]) as Run, now).map((i) =>
+    [i.name, i.children.length || null, i.took, i.failed ? "failed" : null, i.live ? "live" : null]
+      .filter((v) => v !== null)
+      .join(" "),
+  );
+
+it("lists what a run did, with runs of a kind it started together as one", () => {
+  expect(
+    list({
+      launch: {
+        at: [0, 0, 60],
+        steps: [
+          ["load", 0, 1],
+          ["DBOS.setEvent", 1, 1],
+          ["send", 1, 1, starts("a")],
+          ["send", 1, 1, starts("b")],
+          ["DBOS.getResult", 1, 20, starts("a")],
+          ["DBOS.getResult", 20, 30, starts("b")],
+          ["DBOS.sleep", 30, 50],
+          ["report", 50, 60, { has_error: true }],
+        ],
+      },
+      a: { name: "send", parent: "launch", at: [1, 5, 20] },
+      b: { name: "send", parent: "launch", at: [1, 6, 30], status: "ERROR" },
+    }),
+  ).toEqual(["load 1.0 s", "send 2 29 s failed", "Asleep 20 s", "report 10 s failed"]);
+});
+
+it("ends with what the run is doing now", () => {
+  const now = START + 95 * SECOND;
+  expect(list({ a: { at: [0, 0, null], steps: [["load", 0, 5]] } }, now)).toEqual([
+    "load 5.0 s",
+    "Next step, not finished 1 min 30 s live",
+  ]);
+  expect(list({ a: { at: [0, null, null] } }, now)).toEqual([]);
+});
+
+it("doesn't list how long a message was waited for at most", () => {
+  const sketch: Sketch = {
+    at: [0, 0, 46],
+    steps: [
+      ["DBOS.recv", 0, 46],
+      ["DBOS.sleep", 0, 0],
+    ],
+  };
+  const detail = family({ a: sketch });
+  // The server tells the two apart and leaves the second without a phase.
+  detail.family[0].phases = detail.family[0].phases.filter((p) => p.function_id !== 2);
+  const items = stepItems(buildFamily(detail).get("a") as Run, NOW);
+  expect(items.map((i) => i.name)).toEqual(["Waited for a message"]);
+});

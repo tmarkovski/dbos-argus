@@ -28,8 +28,14 @@ export const overviewHref = (range?: Range) => withParams("#/", { range: unlessD
 export const nowHref = "#/now/";
 export const runsHref = (filters: RunFilters = {}) =>
   withParams("#/runs/", { ...filters, range: unlessDefault(filters.range) });
-export const runHref = (id: string, view?: "graph") =>
-  withParams(`#/runs/${encodeURIComponent(id)}/`, { view });
+/** What is picked on the page of a run: that run or one below it, and a step of it. */
+export type Selection = { run: string; step: number | null };
+export const runHref = (id: string, view: "graph" | null = null, picked?: Selection) =>
+  withParams(`#/runs/${encodeURIComponent(id)}/`, {
+    view,
+    run: picked?.run,
+    step: picked?.step?.toString(),
+  });
 /** Names can hold slashes, dots and colons; IDs too. */
 export const workflowHref = (name: string, range?: Range) =>
   withParams(`#/workflows/${encodeURIComponent(name)}/`, { range: unlessDefault(range) });

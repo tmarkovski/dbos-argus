@@ -7,8 +7,7 @@
  * literals.
  *
  * Mirror policy: if upstream adds a value here, update this list, the server's
- * `dbos_argus/workflow_status.py`, and the color cases in `workflow-tree.ts`
- * and `WorkflowTimeline.svelte`.
+ * `dbos_argus/workflow_status.py`, and what `runs.ts` says about each status.
  */
 
 export const WORKFLOW_STATUSES = [

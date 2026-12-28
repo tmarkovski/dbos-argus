@@ -98,7 +98,8 @@
     {/each}
   </nav>
   <div class="flex min-w-0 flex-1 items-center justify-end gap-4">
-    {#if !pathname.startsWith("/runs")}
+    <!-- The list of runs has its own. -->
+    {#if !/^\/runs\/?$/.test(pathname)}
       <form
         onsubmit={search}
         class="border-line-2 bg-canvas text-ink-3 focus-within:outline-brand flex h-9 min-w-0 flex-[0_1_280px] items-center gap-2 rounded-lg border px-2.5 focus-within:outline-2 focus-within:outline-offset-2 max-lg:hidden"

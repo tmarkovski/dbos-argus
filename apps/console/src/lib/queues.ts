@@ -166,6 +166,17 @@ function eachLane(live: Live, now: number): Lane[] {
     .sort((a, b) => a.oldest - b.oldest);
 }
 
+/** Where one run waits. */
+export function laneOf(
+  all: Lane[],
+  run: { queue_name: string | null; queue_partition_key: string | null; application_version: string | null },
+): Lane | null {
+  const same = all.filter(
+    (l) => l.queue === run.queue_name && l.partition === run.queue_partition_key,
+  );
+  return same.find((l) => l.version === run.application_version) ?? null;
+}
+
 /** Lanes of one queue that wait for the same reason, taken together. */
 export type QueueWait = { lanes: Lane[]; count: number; oldest: number; reason: WaitReason; stuck: boolean };
 

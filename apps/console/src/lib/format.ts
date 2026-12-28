@@ -31,6 +31,11 @@ export function elapsed(ms: number): string {
   return ms >= HOUR ? duration(ms) : `${Math.max(0, Math.floor(ms / SECOND))} s`;
 }
 
+/** The same to the second, for where the seconds matter. */
+export function soFar(ms: number): string {
+  return duration(ms < HOUR ? Math.floor(ms / SECOND) * SECOND : ms);
+}
+
 export function count(n: number): string {
   return n.toLocaleString("en-US");
 }
