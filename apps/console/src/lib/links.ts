@@ -36,6 +36,8 @@ export const runHref = (id: string, view: "graph" | null = null, picked?: Select
     run: picked?.run,
     step: picked?.step?.toString(),
   });
+export const workflowsHref = (range?: Range) =>
+  withParams("#/workflows/", { range: unlessDefault(range) });
 /** Names can hold slashes, dots and colons; IDs too. */
 export const workflowHref = (name: string, range?: Range) =>
   withParams(`#/workflows/${encodeURIComponent(name)}/`, { range: unlessDefault(range) });

@@ -1,12 +1,15 @@
 /** Payloads for tests: valid, empty, and changed from there. Not part of the app. */
 import type {
   Activity,
+  AppVersion,
+  FailedRun,
   FailureGroup,
   FamilyRun,
   Live,
   LiveRun,
   Overview,
   OverviewMessage,
+  PageRun,
   Phase,
   QueueLimits,
   QueueState,
@@ -19,8 +22,10 @@ import type {
   RunStats,
   RunStep,
   ScheduleActivity,
+  TypicalStep,
   VersionUse,
   WaitingGroup,
+  WorkflowPage,
 } from "./api";
 
 /** Mon 28 Dec 2026, 14:36:18 wherever the tests run. */
@@ -438,3 +443,98 @@ export const message = (workflow_id: string, m: Partial<RunMessage> = {}): RunMe
   consumed: false,
   ...m,
 });
+
+// --- the page of one workflow --------------------------------------------------------
+
+/** A run that was created `ago` ms before NOW and is over. */
+export const pageRun = (ago: number, r: Partial<PageRun> = {}): PageRun => {
+  const { queued_ms = 0, work_ms = SECOND, wait_ms = 0 } = r;
+  const created_ms = NOW - ago;
+  return {
+    workflow_id: `run-${ago}`,
+    status: "SUCCESS",
+    version: "1.0.0",
+    created_ms,
+    started_ms: created_ms + queued_ms,
+    completed_ms: created_ms + queued_ms + work_ms + wait_ms,
+    queued_ms,
+    work_ms,
+    wait_ms,
+    timed_out_ms: null,
+    queued_for: null,
+    ...r,
+  };
+};
+
+export const typical = (name: string, s: Partial<TypicalStep> = {}): TypicalStep => ({
+  name,
+  kind: "step",
+  start_p50_ms: 0,
+  p50_ms: 100,
+  p95_ms: 200,
+  runs: 10,
+  failed: 0,
+  ...s,
+});
+
+export const failedRun = (f: Partial<FailedRun> = {}): FailedRun => ({
+  workflow_id: "failed-1",
+  label: null,
+  status: "ERROR",
+  created_ms: NOW - HOUR,
+  duration_ms: SECOND,
+  stopped_at: "pay",
+  error_type: "Declined",
+  message: "card declined",
+  rerun_id: null,
+  rerun_status: null,
+  ...f,
+});
+
+export const appVersion = (v: Partial<AppVersion> = {}): AppVersion => ({
+  version: "1.0.0",
+  application_name: "shop",
+  deployed_ms: NOW - 48 * HOUR,
+  is_latest: true,
+  started: 0,
+  failed: 0,
+  active: 0,
+  ...v,
+});
+
+/** With the counts its runs add up to. */
+export const workflowPage = (p: Partial<WorkflowPage> = {}): WorkflowPage => {
+  const runs = [...(p.runs ?? [])].sort((a, b) => a.created_ms - b.created_ms);
+  const since_ms = p.since_ms ?? NOW - 24 * HOUR;
+  const counted = runs.filter((r) => r.created_ms >= since_ms);
+  const n = (...statuses: string[]) => counted.filter((r) => statuses.includes(r.status)).length;
+  const active = n("PENDING", "ENQUEUED", "DELAYED");
+  const failed = n("ERROR", "MAX_RECOVERY_ATTEMPTS_EXCEEDED");
+  return {
+    name: "order",
+    range: "24h",
+    since_ms,
+    until_ms: NOW,
+    stats: stats({
+      started: counted.length,
+      succeeded: n("SUCCESS"),
+      cancelled: n("CANCELLED"),
+      failed,
+      active,
+      duration_p50_ms: n("SUCCESS") > 0 ? 45_000 : null,
+      duration_p95_ms: n("SUCCESS") > 0 ? 95_000 : null,
+    }),
+    slices: Array.from({ length: 12 }, () => stats()),
+    timed_out: counted.filter((r) => r.timed_out_ms !== null).length,
+    timed_out_trend: Array.from({ length: 12 }, () => 0),
+    wait_limit_ms: null,
+    steps: [],
+    versions: [appVersion()],
+    failures: [],
+    queue_name: null,
+    schedules: [],
+    parents: [],
+    ...p,
+    runs,
+  };
+};

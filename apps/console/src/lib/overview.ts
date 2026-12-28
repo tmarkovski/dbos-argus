@@ -26,7 +26,7 @@ function successRate(s: RunStats): number | null {
 const asPercent = (n: number) => `${n === 100 ? "100" : n.toFixed(1)}%`;
 
 /** Slices without a value repeat the one before. */
-function trend(slices: RunStats[], value: (s: RunStats) => number | null): number[] {
+export function trend(slices: RunStats[], value: (s: RunStats) => number | null): number[] {
   const values = slices.map(value);
   let last = values.find((v) => v !== null) ?? null;
   return last === null ? [] : values.map((v) => (last = v ?? last) ?? 0);

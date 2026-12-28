@@ -51,14 +51,29 @@ export function foldedAxis(root: Run, now: number, messages: number[] = []): Axi
   // What it started can outlive it.
   const live = runs.some((r) => r.live);
   const until = Math.max(created + 1, ...(live ? [now] : runs.map((r) => r.ended ?? created)));
-  const quiet = foldable(runs, created, until);
-  const isWide = (s: [number, number]) => messages.some((t) => t > s[0] && t < s[1]);
-  const ahead = whatIsAhead(root, now);
+  const folds = foldable(runs, created, until).map(([start, end]): Fold => {
+    const wide = messages.some((t) => t > start && t < end);
+    return { start, end, width: wide ? WIDE_FOLD_WIDTH : FOLD_WIDTH };
+  });
+  return layOut({ created, now, until, live, folds, ahead: whatIsAhead(root, now) });
+}
 
-  const foldWidths = quiet.map((s) => (isWide(s) ? WIDE_FOLD_WIDTH : FOLD_WIDTH));
-  const wanted = foldWidths.reduce((a, b) => a + b, 0) + ahead.length * AHEAD_WIDTH;
+/** `width` in percent of the plot. */
+export type Fold = { start: number; end: number; width: number };
+
+/** An axis from `created` to `until`. The folds get the widths they ask for, unless that is
+ * too much of the plot. */
+export function layOut({
+  created,
+  now,
+  until,
+  live,
+  folds,
+  ahead,
+}: Pick<Axis, "created" | "now" | "until" | "live"> & { folds: Fold[]; ahead: number[] }): Axis {
+  const wanted = folds.reduce((sum, f) => sum + f.width, 0) + ahead.length * AHEAD_WIDTH;
   const squeeze = Math.min(1, MOST_FOLDED / Math.max(1, wanted));
-  const plainMs = until - created - quiet.reduce((sum, [a, b]) => sum + b - a, 0);
+  const plainMs = until - created - folds.reduce((sum, f) => sum + f.end - f.start, 0);
   const plainWidth = 100 - wanted * squeeze;
 
   const stretches: Stretch[] = [];
@@ -68,10 +83,10 @@ export function foldedAxis(root: Run, now: number, messages: number[] = []): Axi
     [t, x] = [end, x + width];
   };
   const plain = (end: number) => add("plain", end, ((end - t) / plainMs) * plainWidth);
-  quiet.forEach(([start, end], i) => {
+  for (const { start, end, width } of folds) {
     plain(start);
-    add("folded", end, foldWidths[i] * squeeze);
-  });
+    add("folded", end, width * squeeze);
+  }
   plain(until);
   for (const end of ahead) add("ahead", end, AHEAD_WIDTH * squeeze);
 
@@ -84,7 +99,7 @@ export function foldedAxis(root: Run, now: number, messages: number[] = []): Axi
     until,
     live,
     stretches,
-    folded: quiet.length > 0,
+    folded: folds.length > 0,
     x: (time) => {
       const s = find(time, "end");
       const share = (time - s.start) / (s.end - s.start);
@@ -120,17 +135,25 @@ function foldable(runs: Run[], created: number, until: number): [number, number]
   }
   if (until > reached) quiet.push([reached, until]);
 
-  const length = ([a, b]: [number, number]) => b - a;
   // Nothing recorded can also mean a long step, which is work and not to be hidden before
   // it dwarfs everything else.
   const open = runs.some((r) => r.pieces.at(-1)?.kind === "running");
-  const isOpen = (s: [number, number]) => open && s[1] === until;
-  let rest = until - created;
+  return worthFolding(quiet, until - created, (s) => (open && s[1] === until ? 0.85 : 0.06));
+}
+
+/** Of the quiet stretches of a time span, the ones to fold: the longest, until quiet is
+ * no longer most of what is left, and each only if it is at least `enough` of that. */
+export function worthFolding(
+  quiet: [number, number][],
+  span: number,
+  enough: (s: [number, number]) => number = () => 0.06,
+): [number, number][] {
+  const length = ([a, b]: [number, number]) => b - a;
+  let rest = span;
   let quietMs = quiet.reduce((sum, s) => sum + length(s), 0);
   const folded: [number, number][] = [];
-  for (const s of quiet.sort((a, b) => length(b) - length(a))) {
-    const enough = isOpen(s) ? 0.85 : 0.06;
-    if (quietMs <= rest / 2 || length(s) < SECOND || length(s) < rest * enough) continue;
+  for (const s of [...quiet].sort((a, b) => length(b) - length(a))) {
+    if (quietMs <= rest / 2 || length(s) < SECOND || length(s) < rest * enough(s)) continue;
     folded.push(s);
     rest -= length(s);
     quietMs -= length(s);

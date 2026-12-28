@@ -7,6 +7,7 @@
     x,
     y,
     within,
+    below = false,
     children,
   }: {
     /** Pixels from the plot's top left corner. */
@@ -14,6 +15,8 @@
     y: number;
     /** How wide the plot is. */
     within: number;
+    /** Keep it under the point even where there is room above. */
+    below?: boolean;
     children: Snippet;
   } = $props();
 
@@ -26,7 +29,7 @@
     if (x - GAP - width >= 0) return x - GAP - width;
     return Math.max(0, Math.min(within - width, x - width / 2));
   });
-  const top = $derived(y - height - 8 >= -24 ? y - height - 8 : y + 14);
+  const top = $derived(!below && y - height - 8 >= -24 ? y - height - 8 : y + 14);
 </script>
 
 <div

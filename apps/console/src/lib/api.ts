@@ -374,6 +374,7 @@ export type FailedRun = {
   error_type: string | null;
   message: string | null;
   rerun_id: string | null;
+  rerun_status: string | null;
 };
 
 export type WorkflowPage = {
