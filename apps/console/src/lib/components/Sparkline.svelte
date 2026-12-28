@@ -1,10 +1,17 @@
 <script lang="ts">
   // The shape of a figure over the window. Without a scale on purpose: the
   // number above it is the value, this is only where it has been.
-  let { values }: { values: number[] } = $props();
+  let {
+    values,
+    fromZero = false,
+  }: {
+    values: number[];
+    /** So that small changes look small. */
+    fromZero?: boolean;
+  } = $props();
 
   const points = $derived.by(() => {
-    const low = Math.min(...values);
+    const low = fromZero ? 0 : Math.min(...values);
     const span = Math.max(...values) - low || 1;
     return values.map((v, i) => ({
       x: 2 + (i / Math.max(1, values.length - 1)) * 96,

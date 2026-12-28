@@ -160,10 +160,3 @@ export function shortId(id: string): string {
 export function shortVersion(version: string): string {
   return /^[0-9a-f]{12,}$/i.test(version) ? version.slice(0, 8) : version;
 }
-
-/** Only the screens that are still to be replaced use this one. */
-export function formatRelative(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const passed = Date.now() - new Date(iso).getTime();
-  return passed < 5 * SECOND ? "just now" : `${elapsed(passed)} ago`;
-}

@@ -6,9 +6,8 @@ don't take a runtime dep on `dbos` (per architecture invariant #1) yet still
 have a single source of truth — change the list here and queries that
 embed status strings will pick it up.
 
-Mirror policy: if upstream adds a value, update this list, the console's
-`apps/console/src/lib/workflow-status.ts`, and what `apps/console/src/lib/runs.ts`
-says about each status.
+Mirror policy: if upstream adds a value, update this list and what the console's
+`apps/console/src/lib/runs.ts` says about each status.
 `tests/test_workflow_status.py` fails when this list and the installed
 `dbos.WorkflowStatusString` disagree.
 """

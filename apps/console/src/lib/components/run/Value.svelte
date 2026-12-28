@@ -1,11 +1,10 @@
 <script lang="ts">
   // A value out of the user's code: readable, as stored, copied, or with the whole
   // window to itself.
-  import Check from "@lucide/svelte/icons/check";
-  import Copy from "@lucide/svelte/icons/copy";
   import Maximize2 from "@lucide/svelte/icons/maximize-2";
   import * as Dialog from "$lib/components/ui/dialog/index.js";
   import { usePayloads, type Payload } from "$lib/payloads.svelte";
+  import CopyButton from "../CopyButton.svelte";
   import JsonView from "../JsonView.svelte";
 
   let {
@@ -29,14 +28,6 @@
   const cut = $derived(text.length > PREVIEW);
 
   let big = $state(false);
-  let copied = $state(false);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  async function copy() {
-    await navigator.clipboard.writeText(text);
-    copied = true;
-    clearTimeout(timer);
-    timer = setTimeout(() => (copied = false), 1500);
-  }
   const icon = "text-ink-3 hover:text-ink hover:bg-sunk flex size-7 items-center justify-center rounded-md";
 </script>
 
@@ -53,9 +44,7 @@
         {stored ? "Show readable" : "Show as stored"}
       </button>
     {/if}
-    <button type="button" class={icon} onclick={copy} aria-label={copied ? "Copied" : `Copy ${title.toLowerCase()}`}>
-      {#if copied}<Check class="size-3.5" />{:else}<Copy class="size-3.5" />{/if}
-    </button>
+    <CopyButton {text} label="Copy {title.toLowerCase()}" />
     {#if !within}
       <button type="button" class={icon} onclick={() => (big = true)} aria-label="Enlarge {title.toLowerCase()}">
         <Maximize2 class="size-3.5" />

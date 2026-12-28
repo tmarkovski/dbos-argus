@@ -233,6 +233,13 @@ export function barPath(
 
 export type Tick = { at: number; label: string };
 
+/** How a tick is labelled. The first one says which day it is, too. */
+export function tickLabel(range: Range, ms: number, first: boolean): string {
+  if (range === "30d") return date(ms);
+  if (range === "7d") return day(ms);
+  return range === "24h" && first ? `${day(ms).slice(0, 3)} ${clock(ms)}` : clock(ms);
+}
+
 /** Round local times, leaving room for "Now" at the end. */
 export function timeTicks(range: Range, since: number, until: number): Tick[] {
   const ticks: Tick[] = [];
@@ -247,16 +254,7 @@ export function timeTicks(range: Range, since: number, until: number): Tick[] {
     at.setHours(24, 0, 0, 0);
   }
   while (at.getTime() < last) {
-    const ms = at.getTime();
-    const label =
-      range === "30d"
-        ? date(ms)
-        : range === "7d"
-          ? day(ms)
-          : range === "24h" && ticks.length === 0
-            ? `${day(ms).slice(0, 3)} ${clock(ms)}`
-            : clock(ms);
-    ticks.push({ at: ms, label });
+    ticks.push({ at: at.getTime(), label: tickLabel(range, at.getTime(), ticks.length === 0) });
     // By the calendar, so that ticks stay on midnight when clocks change.
     if (range === "1h") at.setMinutes(at.getMinutes() + 10);
     else if (range === "24h") at.setHours(at.getHours() + 3);

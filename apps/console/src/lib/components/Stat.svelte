@@ -7,6 +7,7 @@
     value,
     note,
     trend = [],
+    fromZero,
     children,
   }: {
     label: string;
@@ -14,6 +15,7 @@
     /** What to compare the value with. */
     note?: string;
     trend?: number[];
+    fromZero?: boolean;
     children?: Snippet;
   } = $props();
 </script>
@@ -25,6 +27,6 @@
   {#if children}
     {@render children()}
   {:else if trend.length > 1}
-    <div class="mt-2"><Sparkline values={trend} /></div>
+    <div class="mt-2"><Sparkline values={trend} {fromZero} /></div>
   {/if}
 </div>

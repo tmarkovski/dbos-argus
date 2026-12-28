@@ -7,6 +7,7 @@
     waiting = 0,
     stuck = false,
     size = 10.5,
+    gap = 3.5,
     max = 10,
     outline = "var(--line-2)",
   }: {
@@ -16,6 +17,7 @@
     waiting?: number;
     stuck?: boolean;
     size?: number;
+    gap?: number;
     /** Squares and rings there is room for. */
     max?: number;
     /** Of the free slots. */
@@ -24,7 +26,7 @@
 
   const squares = $derived(Math.min(max, total ?? used));
   const filled = $derived(total !== null && total > max ? Math.ceil((used / total) * max) : used);
-  const step = $derived(size + 3.5);
+  const step = $derived(size + gap);
   const rings = $derived(Math.min(max + 1, waiting));
   const ringsAt = $derived(squares > 0 ? squares * step + 8 : 0);
   const width = $derived(Math.max(1, rings > 0 ? ringsAt + rings * 9 : squares * step));

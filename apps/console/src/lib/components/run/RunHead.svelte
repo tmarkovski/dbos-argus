@@ -4,8 +4,7 @@
   import { ancestors, type Run } from "$lib/family";
   import { runHref, workflowHref } from "$lib/links";
   import type { Fact, Story } from "$lib/run-story";
-  import Copy from "@lucide/svelte/icons/copy";
-  import Check from "@lucide/svelte/icons/check";
+  import CopyButton from "../CopyButton.svelte";
   import Words from "../Words.svelte";
 
   let { run, story, facts, views }: { run: Run; story: Story; facts: Fact[]; views: Snippet } =
@@ -15,13 +14,6 @@
   const AT_FIRST = 12;
   let all = $state(false);
   const shown = $derived(all || facts.length <= AT_FIRST + 1 ? facts : facts.slice(0, AT_FIRST));
-
-  let copied = $state(false);
-  async function copy() {
-    await navigator.clipboard.writeText(run.id);
-    copied = true;
-    setTimeout(() => (copied = false), 1500);
-  }
 </script>
 
 {#snippet slash()}<span aria-hidden="true">/</span>{/snippet}
@@ -49,14 +41,7 @@
       {@render slash()}
       <span class="flex min-w-0 items-center gap-1">
         <span class="code text-ink text-xs wrap-anywhere">{run.id}</span>
-        <button
-          type="button"
-          onclick={copy}
-          aria-label={copied ? "Copied" : "Copy the ID"}
-          class="text-ink-3 hover:text-ink -my-1 flex size-6 flex-none items-center justify-center rounded"
-        >
-          {#if copied}<Check class="size-3" />{:else}<Copy class="size-3" />{/if}
-        </button>
+        <CopyButton text={run.id} label="Copy the ID" small />
       </span>
     </nav>
     <h1 class="mt-3 text-[30px]/9 font-semibold tracking-[-.025em] text-balance sm:text-[34px]/10">
