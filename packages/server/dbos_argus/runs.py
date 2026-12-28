@@ -19,7 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from .db import run_reads
 from .db.common import read_application_versions
 from .db.rows import ApplicationVersionRow, StepRow
-from .db.run_reads import MessageRow, PayloadRow, QueuedRecord, RunRecord, RunScope
+from .db.run_reads import (
+    MessageRow,
+    PayloadRow,
+    QueuedRecord,
+    RerunRow,
+    RunRecord,
+    RunScope,
+)
 from .db.run_stats import group_by, percentile
 from .decoding import call_label, summarize_dbos_error, value_label
 from .live import last_own_step, latest_version
@@ -147,7 +154,7 @@ class RunListRows:
     steps: Mapping[str, list[StepRow]] = field(default_factory=dict)
     child_starts: Mapping[str, int | None] = field(default_factory=dict)
     messages: list[MessageRow] = field(default_factory=list)
-    reruns: Mapping[str, str] = field(default_factory=dict)
+    reruns: Mapping[str, RerunRow] = field(default_factory=dict)
     versions: list[ApplicationVersionRow] = field(default_factory=list)
     matched_messages: Mapping[str, str] = field(default_factory=dict)
     searched_since_ms: int | None = None
@@ -337,6 +344,7 @@ class _Builder:
     def row(self, r: RunRecord) -> RunRow:
         x = self._rows.payloads.get(r.workflow_uuid)
         steps = self._rows.steps.get(r.workflow_uuid, [])
+        rerun = self._rows.reruns.get(r.workflow_uuid)
         active = r.status in ACTIVE_STATUSES
         done = last_own_step(steps)
         phases = run_phases(
@@ -371,7 +379,7 @@ class _Builder:
             outcome=outcome,
             error_type=error_type,
             unread=self._unread.get(r.workflow_uuid, 0),
-            rerun_id=self._rows.reruns.get(r.workflow_uuid),
+            rerun_id=rerun.workflow_uuid if rerun else None,
             matched_message=self._rows.matched_messages.get(r.workflow_uuid),
         )
 

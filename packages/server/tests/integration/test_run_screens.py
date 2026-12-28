@@ -238,6 +238,9 @@ async def test_workflow_page(populated_db: DB) -> None:
         order("a", T0 + 10, 5_000, application_version="1.0"),
         order("b", T0 + 20, limit, application_version="1.1"),
         order("c", T0 + 30, 0, "ERROR", error=error("no funds"), inputs=call("ord-c")),
+        workflow("c-fork-1", "CANCELLED", T0 - 3, name="order", forked_from="c"),
+        # Still going since before the range, and past a wait that ran out.
+        workflow("old", "PENDING", T0 - limit, name="order", started_at_epoch_ms=T0 - limit),
         workflow("before", "SUCCESS", T0 - 1, name="order"),
         *(
             workflow(
@@ -251,7 +254,11 @@ async def test_workflow_page(populated_db: DB) -> None:
             for i, at, queued in (("a", T0 + 10, 0), ("b", T0 + 20, 900), ("c", T0 + 30, 0))
         ),
     )
-    for id_, at, waits in (("a", T0 + 10, 5_000), ("b", T0 + 20, limit)):
+    for id_, at, waits in (
+        ("a", T0 + 10, 5_000),
+        ("b", T0 + 20, limit),
+        ("old", T0 - limit, limit),
+    ):
         wake = str((at + 1_000 + limit) / 1000)
         await insert(
             db,
@@ -273,9 +280,10 @@ async def test_workflow_page(populated_db: DB) -> None:
     rows = await db.read(read_workflow_page, "order", T0, missing=EMPTY_WORKFLOW_PAGE_ROWS)
     page = build_workflow_page("order", "1h", T0, NOW, rows)
     assert (page.stats.started, page.stats.failed) == (3, 1)
-    assert [r.workflow_id for r in page.runs] == ["a", "b", "c"]
-    a, b, _ = page.runs
-    assert (a.queued_ms, a.wait_ms, a.timed_out_ms, a.queued_for) == (0, 5_000, None, None)
+    assert [r.workflow_id for r in page.runs] == ["old", "a", "b", "c"]
+    _, a, b, _ = page.runs
+    assert (a.queued_ms, a.work_ms, a.wait_ms) == (0, 1_000, 5_000)
+    assert (a.timed_out_ms, a.queued_for) == (None, None)
     # The payment was still in its queue for most of the wait for it.
     assert (b.queued_ms, b.queued_for) == (899, "pay")
     assert (b.timed_out_ms, page.timed_out, page.wait_limit_ms) == (limit, 1, limit)
@@ -287,12 +295,38 @@ async def test_workflow_page(populated_db: DB) -> None:
     assert page.steps[0].p50_ms == 1_000
     [failure] = page.failures
     assert (failure.label, failure.stopped_at, failure.message) == ('"ord-c"', "pay", "no funds")
+    assert (failure.rerun_id, failure.rerun_status) == ("c-fork-1", "CANCELLED")
     assert {v.version for v in page.versions} == {"1.0", "1.1"}
 
     pay = await db.read(read_workflow_page, "pay", T0, missing=EMPTY_WORKFLOW_PAGE_ROWS)
     assert build_workflow_page("pay", "1h", T0, NOW, pay).parents == ["order"]
     none = await db.read(read_workflow_page, "nobody", T0, missing=EMPTY_WORKFLOW_PAGE_ROWS)
     assert none.runs == []
+
+
+async def test_failures_in_rounds_that_no_run_got_through(populated_db: DB) -> None:
+    db, _ = populated_db
+    await insert(
+        db,
+        "workflow_status",
+        workflow("good", "SUCCESS", T0, name="mail", started_at_epoch_ms=T0, completed_at=T0 + 50),
+        workflow("bad", "ERROR", T0, name="mail", started_at_epoch_ms=T0, completed_at=T0 + 50),
+    )
+    await insert(
+        db,
+        "operation_outputs",
+        step("good", 1, "send", T0, T0 + 10),
+        step("good", 2, "record", T0 + 10, T0 + 20),
+        # Sent the first one, and then tried the second one twice.
+        step("bad", 1, "send", T0, T0 + 10),
+        step("bad", 2, "send", T0 + 10, T0 + 20, error=error("x")),
+        step("bad", 3, "send", T0 + 20, T0 + 30, error=error("x")),
+        # Only ever happens to those that fail.
+        step("bad", 4, "give_up", T0 + 30, T0 + 40, error=error("x")),
+    )
+    rows = await db.read(read_workflow_page, "mail", T0, missing=EMPTY_WORKFLOW_PAGE_ROWS)
+    page = build_workflow_page("mail", "1h", T0, NOW, rows)
+    assert [(s.name, s.runs, s.failed) for s in page.steps] == [("send", 1, 2), ("record", 1, 0)]
 
 
 def tick(due_ms: int, **extra: object) -> dict[str, object]:

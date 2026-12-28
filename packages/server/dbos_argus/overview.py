@@ -29,7 +29,7 @@ from .db.rows import (
     RunStatsRow,
     VersionStatsRow,
 )
-from .db.run_reads import MessageRow, PayloadRow, RunRecord
+from .db.run_reads import MessageRow, PayloadRow, RerunRow, RunRecord
 from .db.run_stats import CELL_MAX_MS, CELL_MIN_MS, CELL_ROWS
 from .decoding import call_label, summarize_dbos_error, value_label
 from .live import latest_version
@@ -59,7 +59,7 @@ RANGES: dict[OverviewRange, RangeSpec] = {
 }
 
 SPARKLINE_POINTS = 12
-_MAX_NAMES = 50
+_MAX_NAMES = 200
 # Finished runs are drawn one by one up to here, and as shaded cells beyond.
 _MAX_POINTS = 2000
 _MAX_FAILURES = 500
@@ -202,7 +202,7 @@ class UnreadRow:
     message: MessageRow
     run: RunRecord
     payload: PayloadRow | None
-    rerun_id: str | None
+    rerun: RerunRow | None
 
 
 async def read_unread(conn: AsyncConnection, p: str, since_ms: int) -> list[UnreadRow]:
@@ -234,7 +234,7 @@ def _message(row: UnreadRow) -> OverviewMessage:
         label=call_label(payload.inputs, payload.serialization) if payload else None,
         status=run.status,
         completed_ms=run.completed_ms,
-        rerun_id=row.rerun_id,
+        rerun_id=row.rerun.workflow_uuid if row.rerun else None,
     )
 
 

@@ -686,21 +686,29 @@ async def read_queue_sources(conn: AsyncConnection, p: str, since_ms: int) -> li
     return [SourceRow(r.queue_name, r.schedule_name, r.parent_name, int(r.n)) for r in rows]
 
 
-async def read_reruns(conn: AsyncConnection, p: str, workflow_ids: Sequence[str]) -> dict[str, str]:
+@dataclass(frozen=True)
+class RerunRow:
+    workflow_uuid: str
+    status: str
+
+
+async def read_reruns(
+    conn: AsyncConnection, p: str, workflow_ids: Sequence[str]
+) -> dict[str, RerunRow]:
     """Run id -> its latest fork."""
     if not workflow_ids:
         return {}
     rows = await conn.execute(
         text(
             f"""
-            SELECT workflow_uuid, forked_from FROM {p}workflow_status
+            SELECT workflow_uuid, forked_from, status FROM {p}workflow_status
             WHERE forked_from IN :ids
             ORDER BY created_at, workflow_uuid
             """
         ).bindparams(bindparam("ids", expanding=True)),
         {"ids": list(workflow_ids)},
     )
-    return {r.forked_from: r.workflow_uuid for r in rows}
+    return {r.forked_from: RerunRow(r.workflow_uuid, r.status) for r in rows}
 
 
 @dataclass(frozen=True)

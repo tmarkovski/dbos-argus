@@ -15,12 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from .db import run_reads
 from .db.common import read_application_versions
 from .db.rows import ApplicationVersionRow, StepRow
-from .db.run_reads import PayloadRow, RunRecord
+from .db.run_reads import PayloadRow, RerunRow, RunRecord
 from .db.run_stats import percentile, summarize
 from .decoding import call_label, summarize_dbos_error
 from .overview import AppVersion, OverviewRange, RunStats, latest_version, to_run_stats
-from .phases import MESSAGE_WAITS, Phase, RunTimes, run_phases, sleep_wake_ms
-from .workflow_status import ERROR_STATUSES
+from .phases import MESSAGE_WAITS, Phase, PhaseKind, RunTimes, run_phases, sleep_wake_ms
+from .workflow_status import ACTIVE_STATUSES, ERROR_STATUSES
 
 # Newest runs whose steps are read. Past this a column would be thinner than a pixel.
 _DETAILED_RUNS = 400
@@ -39,8 +39,9 @@ class PageRun(BaseModel):
     created_ms: int
     started_ms: int | None
     completed_ms: int | None
-    # Where its time went. Queued counts its own time in a queue and time spent
-    # waiting for a child run that was still in one.
+    # Where all of its time went, from when it was created. Queued counts its own
+    # time in a queue and time spent waiting for a child run that was still in one.
+    # Whatever wasn't that or waiting is work, on record as a step or not.
     queued_ms: int
     work_ms: int
     wait_ms: int
@@ -74,6 +75,7 @@ class FailedRun(BaseModel):
     error_type: str | None
     message: str | None
     rerun_id: str | None
+    rerun_status: str | None
 
 
 class WorkflowPage(BaseModel):
@@ -106,7 +108,7 @@ class WorkflowPageRows:
     child_names: Mapping[str, str | None]
     parent_names: list[str]
     payloads: Mapping[str, PayloadRow]
-    reruns: Mapping[str, str]
+    reruns: Mapping[str, RerunRow]
     versions: list[ApplicationVersionRow]
 
 
@@ -141,11 +143,11 @@ async def read_workflow_page(
     )
 
 
-def _spent(phases: Sequence[Phase], kinds: tuple[str, ...], now_ms: int) -> int:
+def _spent(phases: Sequence[Phase], kind: PhaseKind, now_ms: int) -> int:
     return sum(
         max(0, (p.end_ms if p.end_ms is not None else now_ms) - p.start_ms)
         for p in phases
-        if p.kind in kinds
+        if p.kind == kind
     )
 
 
@@ -186,7 +188,8 @@ def _page_run(r: RunRecord, rows: WorkflowPageRows, now_ms: int) -> tuple[PageRu
         if p.kind == "queued" and p.function_id is not None and p.end_ms is not None:
             child = child_of.get(p.function_id)
             behind[rows.child_names.get(child or "")] += p.end_ms - p.start_ms
-    queued = _spent(phases, ("queued",), now_ms)
+    queued, waited = _spent(phases, "queued", now_ms), _spent(phases, "wait", now_ms)
+    ended = r.completed_ms if r.completed_ms and r.status not in ACTIVE_STATUSES else now_ms
     most = max(behind.items(), key=lambda kv: kv[1], default=None)
     return (
         PageRun(
@@ -197,8 +200,8 @@ def _page_run(r: RunRecord, rows: WorkflowPageRows, now_ms: int) -> tuple[PageRu
             started_ms=r.dispatched_ms,
             completed_ms=r.completed_ms,
             queued_ms=queued,
-            work_ms=_spent(phases, ("work", "child", "failed", "running"), now_ms),
-            wait_ms=_spent(phases, ("wait",), now_ms),
+            work_ms=max(0, ended - r.created_ms - queued - waited),
+            wait_ms=waited,
             timed_out_ms=timed_out,
             queued_for=most[0] if most is not None and most[1] * 2 > queued else None,
         ),
@@ -257,11 +260,17 @@ def _typical_steps(rows: WorkflowPageRows, detailed: Sequence[RunRecord]) -> lis
             if r.status == "SUCCESS" and end is not None:
                 starts[key].append(max(0, begin - began))
                 lengths[key].append(max(0, end - begin))
+    # A round that no successful run got to, such as another try, counts for the last one
+    # that some did.
+    for name, nth in sorted(k for k in failed if not lengths[k]):
+        reached = next((i for i in range(nth - 1, -1, -1) if lengths[(name, i)]), None)
+        if reached is not None:
+            failed[(name, reached)] += failed.pop((name, nth))
     out: list[TypicalStep] = []
     for key, kind in kinds.items():
         took = sorted(lengths[key])
         # One run in ten or fewer isn't typical, unless that is where they fail.
-        if not took or (len(took) * 10 < succeeded and not failed[key]):
+        if not took or (len(took) * 10 <= succeeded and not failed[key]):
             continue
         out.append(
             TypicalStep(
@@ -280,6 +289,7 @@ def _typical_steps(rows: WorkflowPageRows, detailed: Sequence[RunRecord]) -> lis
 
 def _failed_run(r: RunRecord, rows: WorkflowPageRows) -> FailedRun:
     x = rows.payloads.get(r.workflow_uuid)
+    rerun = rows.reruns.get(r.workflow_uuid)
     error = summarize_dbos_error(x.error, x.serialization) if x else None
     raised = next((s for s in reversed(rows.steps.get(r.workflow_uuid, [])) if s.has_error), None)
     stopped_at = raised.function_name if raised else None
@@ -294,7 +304,8 @@ def _failed_run(r: RunRecord, rows: WorkflowPageRows) -> FailedRun:
         stopped_at=stopped_at,
         error_type=error.type if error else None,
         message=error.message if error else None,
-        rerun_id=rows.reruns.get(r.workflow_uuid),
+        rerun_id=rerun.workflow_uuid if rerun else None,
+        rerun_status=rerun.status if rerun else None,
     )
 
 
@@ -315,7 +326,7 @@ def build_workflow_page(
     pages = [_page_run(r, rows, now_ms) for r in detailed]
     trend = [0] * _SLICES
     for run, _ in pages:
-        if run.timed_out_ms is not None:
+        if run.timed_out_ms is not None and run.created_ms >= since_ms:
             trend[slice_of(run.created_ms)] += 1
     limits = Counter(round(limit, -2) for _, limit in pages if limit is not None)
 
@@ -349,7 +360,7 @@ def build_workflow_page(
         until_ms=now_ms,
         stats=to_run_stats(summarize(in_window)),
         slices=[to_run_stats(summarize(s)) for s in by_slice],
-        timed_out=sum(run.timed_out_ms is not None for run, _ in pages),
+        timed_out=sum(trend),
         timed_out_trend=trend,
         wait_limit_ms=limits.most_common(1)[0][0] if limits else None,
         runs=[run for run, _ in reversed(pages)],
