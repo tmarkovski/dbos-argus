@@ -14,7 +14,7 @@
       // to the hash form, preserving any reverse-proxy mount prefix.
       (function () {
         var m = window.location.pathname.match(
-          /^(.*?)\/((?:workflows|queues|schedules|notifications)\/.*)$/
+          /^(.*?)\/((?:runs|workflows|queues|schedules|notifications)\/.*)$/
         );
         if (m && !window.location.hash) {
           window.location.replace(m[1] + "/#/" + m[2] + window.location.search);

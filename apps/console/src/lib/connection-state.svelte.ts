@@ -12,6 +12,8 @@ class ConnectionState {
   diagnosticsLoading = $state(false);
   diagnosticsError = $state<string | null>(null);
   sheetOpen = $state(false);
+  // The Argus server itself is out of reach, as opposed to its database.
+  serverLost = $state(false);
 
   private handle: SubscriptionHandle | null = null;
   private refs = 0;
@@ -43,21 +45,28 @@ class ConnectionState {
     });
     // Two responsibilities folded into one ticker:
     // 1. Surface persistent WS disconnects as `fetchError` so the indicator
-    //    turns red. Polled rather than effect-driven because the realtime
-    //    client's `connectionStatus` is a `$state` only meaningful inside
-    //    Svelte reactivity contexts.
+    //    turns red, on a page that has been showing data too: it would go on
+    //    saying "Live" over numbers that no longer move. Polled rather than
+    //    effect-driven because the realtime client's `connectionStatus` is a
+    //    `$state` only meaningful inside Svelte reactivity contexts.
     // 2. Re-poll `/api/sql-diagnostics` on a 5s cadence while the last
     //    result reported issues — the health channel dedupes identical
     //    snapshots, so we can't piggyback the recovery on update frames.
     let diagTickCounter = 0;
+    let ticksOffline = 0;
     this.connInterval = setInterval(() => {
       const status = realtimeClient.connectionStatus;
       if (status !== "open") {
-        if (!this.health) {
+        ticksOffline += 1;
+        // A reconnect usually lands within a tick or two.
+        if (ticksOffline >= 2) {
+          this.serverLost = true;
           this.fetchError = realtimeClient.lastError ?? "websocket disconnected";
         }
         return;
       }
+      ticksOffline = 0;
+      this.serverLost = false;
       // Snapshot will follow shortly; `onSnapshot` clears any prior error.
       // While issues are reported, retry every 5 ticks (≈5s) — this is the
       // "DBOS app just connected, schema is now there" recovery path.

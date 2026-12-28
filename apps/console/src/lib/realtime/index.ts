@@ -1,5 +1,5 @@
 export { realtimeClient, RealtimeClient } from "./client.svelte";
-export { createSubscription } from "./subscribe.svelte";
+export { useChannel, type Channel } from "./channel.svelte";
 export type {
   ClientMessage,
   ConnectionStatus,
@@ -10,5 +10,4 @@ export type {
   ErrorMessage,
   PongMessage,
 } from "./protocol";
-export type { Subscription, SubscriptionOptions } from "./subscribe.svelte";
 export type { ClientOptions, SubscriptionHandle, SubscriptionHandlers } from "./client.svelte";
