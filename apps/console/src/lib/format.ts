@@ -42,6 +42,13 @@ export function percent(part: number, whole: number): string {
   return p > 0 && p < 10 && !Number.isInteger(p) ? `${p.toFixed(1)}%` : `${Math.round(p)}%`;
 }
 
+/** `<1%`, `7%`, for a column of them. */
+export function wholePercent(part: number, whole: number): string {
+  if (whole === 0) return "—";
+  const p = (100 * part) / whole;
+  return p > 0 && p < 0.5 ? "<1%" : `${Math.round(p)}%`;
+}
+
 const NUMBERS = "No one two three four five six seven eight nine ten eleven twelve".split(" ");
 
 /** `three`, `13`. */

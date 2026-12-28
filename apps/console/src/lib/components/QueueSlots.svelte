@@ -8,6 +8,7 @@
     stuck = false,
     size = 10.5,
     max = 10,
+    outline = "var(--line-2)",
   }: {
     used: number;
     /** null when there is no limit, or none that DBOS knows of. */
@@ -17,6 +18,8 @@
     size?: number;
     /** Squares and rings there is room for. */
     max?: number;
+    /** Of the free slots. */
+    outline?: string;
   } = $props();
 
   const squares = $derived(Math.min(max, total ?? used));
@@ -37,7 +40,7 @@
       height={size}
       rx="2.4"
       fill={i < filled ? "var(--run)" : "none"}
-      stroke={i < filled ? "var(--run)" : "var(--line-2)"}
+      stroke={i < filled ? "var(--run)" : outline}
       stroke-width="1.5"
     />
   {/each}
