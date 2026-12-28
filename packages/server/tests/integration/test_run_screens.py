@@ -6,13 +6,15 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
+import pytest
+from dbos_argus import main
 from dbos_argus.activity import EMPTY_ACTIVITY_ROWS, build_activity, read_activity_rows
 from dbos_argus.db import run_reads
 from dbos_argus.db.base import ArgusDB
 from dbos_argus.db.run_reads import RunScope
 from dbos_argus.overview import build_overview, overview_query, read_unread
 from dbos_argus.runs import RunList, RunListRows, build_run_list, read_run_list, search_runs
-from dbos_argus.usual import UsualTimes, usual_times
+from dbos_argus.usual import TimedCache, UsualTimes, usual_times
 from dbos_argus.workflow_page import (
     EMPTY_WORKFLOW_PAGE_ROWS,
     build_workflow_page,
@@ -421,6 +423,62 @@ async def test_schedule_times_are_judged_from_the_first_known_run(populated_db: 
         start + 45 * minute + 40,
     ]
     assert (ticks.upcoming, ticks.next_ms) == ([], None)
+
+
+async def test_a_run_says_what_each_of_its_family_was_doing(
+    populated_db: DB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _ = populated_db
+    monkeypatch.setattr(main, "db", db)
+    monkeypatch.setattr(main, "_now_ms", lambda: T0 + 20_000)
+    monkeypatch.setattr(main, "_usual", TimedCache(0))
+    await insert(
+        db,
+        "workflow_status",
+        workflow("parent", "PENDING", T0, started_at_epoch_ms=T0 + 100, inputs=call("a", n=1)),
+        workflow(
+            "child",
+            "ERROR",
+            T0 + 1_000,
+            parent_workflow_id="parent",
+            started_at_epoch_ms=T0 + 5_000,
+            completed_at=T0 + 9_000,
+            error=error("no card"),
+        ),
+    )
+    await insert(
+        db,
+        "operation_outputs",
+        step("parent", 1, "load", T0 + 200, T0 + 900),
+        step("parent", 2, "charge", T0 + 1_000, T0 + 1_001, child_workflow_id="child"),
+        step("parent", 3, "DBOS.getResult", T0 + 1_001, T0 + 9_050, child_workflow_id="child"),
+        step("child", 1, "pay", T0 + 5_000, T0 + 9_000, error=error("no card")),
+    )
+    await insert(db, "notifications", message("m-9", "parent", T0 + 9_500, {"by": "kai"}))
+
+    # The whole family, whichever run of it is asked for.
+    for asked in ("parent", "child"):
+        detail = await main.fetch_workflow_detail(asked)
+        assert detail is not None
+        parent, child = detail.family
+        assert (parent.label, child.error_message) == ('"a", n=1', "no card")
+        assert [
+            (p.kind, p.start_ms - T0, p.end_ms and p.end_ms - T0) for p in parent.phases if p.end_ms
+        ] == [
+            ("queued", 0, 100),
+            ("work", 200, 900),
+            ("work", 1_000, 1_001),
+            # Until a worker took the child, waiting for it was queueing.
+            ("queued", 1_001, 5_000),
+            ("child", 5_000, 9_050),
+        ]
+        assert [(p.kind, p.end_ms) for p in parent.phases][-1] == ("running", None)
+        assert [p.kind for p in child.phases] == ["queued", "failed"]
+        assert [(s.workflow_id, s.error_message) for s in detail.steps if s.has_error] == [
+            ("child", "no card")
+        ]
+        assert [(m.topic, m.consumed) for m in detail.messages] == [("note", False)]
+    assert await main.fetch_workflow_detail("nobody") is None
 
 
 async def test_usual_times_come_from_successful_runs(populated_db: DB) -> None:

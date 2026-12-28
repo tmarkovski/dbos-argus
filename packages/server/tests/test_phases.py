@@ -114,6 +114,11 @@ def test_waiting_for_a_queued_child_is_queueing() -> None:
     ]
 
 
+def test_waiting_for_whichever_child_is_first() -> None:
+    steps = [step(1, "DBOS.waitFirst", 100, 1_000)]
+    assert phases(done(0, 100, 1_000), steps)[1:] == [("child", 100, 1_000)]
+
+
 def shape(run: RunTimes, steps: list[StepRow], now: int = 0):
     return run_shape(run_phases(run, steps, {}, T0 + now), run.status, T0 + now)
 

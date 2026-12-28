@@ -21,6 +21,8 @@ PhaseKind = Literal["queued", "work", "failed", "child", "wait", "running"]
 
 # Steps that park a workflow until something happens elsewhere.
 MESSAGE_WAITS = ("DBOS.recv", "DBOS.getEvent")
+# Steps that last as long as the run they wait for, if that isn't done by then.
+CHILD_WAITS = ("DBOS.getResult", "DBOS.waitFirst", "DBOS.asyncio_wait")
 
 
 class Phase(BaseModel):
@@ -150,7 +152,7 @@ def run_phases(
             kind: PhaseKind = "wait"
         elif step.function_name in MESSAGE_WAITS:
             kind = "wait"
-        elif step.function_name == "DBOS.getResult":
+        elif step.function_name in CHILD_WAITS:
             picked_up = child_started_ms.get(step.child_workflow_id or "")
             if picked_up is not None and start < picked_up < stop:
                 out.append(

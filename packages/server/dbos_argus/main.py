@@ -37,7 +37,7 @@ from .decoding import (
 )
 from .live import EMPTY_LIVE_ROWS, Live, build_live, latest_version, read_live_rows
 from .overview import Overview, OverviewRange, build_overview, overview_query, read_unread
-from .phases import Wait, current_wait, sleep_wake_ms
+from .phases import Phase, RunTimes, Wait, current_wait, run_phases, sleep_wake_ms
 from .runs import (
     RunList,
     RunListRows,
@@ -425,6 +425,8 @@ class WorkflowFamilyItem(BaseModel):
     error_message: str | None = None
     # What an unfinished workflow is parked on.
     wait: Wait | None = None
+    # What it did from start to end, as every other screen reads its steps.
+    phases: list[Phase] = []
 
 
 class EventSet(BaseModel):
@@ -704,7 +706,15 @@ async def fetch_workflow_detail(workflow_id: str) -> WorkflowDetail | None:
     steps_of: dict[str, list[StepRow]] = {}
     for step in rows.steps:
         steps_of.setdefault(step.workflow_uuid, []).append(step)
+    dispatched = {r.workflow_uuid: r.dispatched_ms for r in rows.family}
+    times = {
+        r.workflow_uuid: RunTimes(r.status, r.created_ms, r.dispatched_ms, r.completed_ms)
+        for r in rows.family
+    }
     for w in detail.family:
+        w.phases = run_phases(
+            times[w.workflow_id], steps_of.get(w.workflow_id, []), dispatched, now_ms
+        )
         if payload := payloads.get(w.workflow_id):
             w.label = call_label(payload.inputs, payload.serialization)
             if payload.error is not None:
