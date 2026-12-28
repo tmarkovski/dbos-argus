@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount, type Snippet } from "svelte";
-  import type { Activity, Live, LiveRun } from "$lib/api";
+  import type { Activity, Live, LiveRun, Stretch } from "$lib/api";
   import { clock } from "$lib/clock.svelte";
-  import { clockSeconds, count, elapsed, shortId, when } from "$lib/format";
+  import { atWhen, clockSeconds, count, elapsed, shortId, when } from "$lib/format";
   import { queuesHref, runHref, runsHref } from "$lib/links";
-  import { AHEAD_MS, apart, missedInWords, nowScale, onTheBar, thinned } from "$lib/now";
+  import { AHEAD_MS, apart, nowScale, onTheBar, thinned } from "$lib/now";
   import { lanes, whyWaiting, type Lane } from "$lib/queues";
   import { isOverdue, known, waitEnds } from "$lib/runs";
+  import { cadence, missedInWords } from "$lib/schedules";
   import Glyph from "../Glyph.svelte";
   import QueueSlots from "../QueueSlots.svelte";
 
@@ -83,6 +84,14 @@
     return { text: "", left: undefined, right: undefined };
   }
 
+  /** Due times one by one, and those so close together that they are one band. */
+  function marks(stretches: Stretch[]) {
+    return {
+      single: thinned(stretches.filter(([, , n]) => n === 1).map(([at]) => at), scale, now),
+      bands: stretches.filter(([, , n]) => n > 1).map(([from, to]) => ({ from: x(from), to: x(to) })),
+    };
+  }
+
   const LEGEND_BOX = "h-3 w-[18px] rounded-[2.5px]";
 </script>
 
@@ -110,11 +119,12 @@
   </a>
 {/snippet}
 
-{#snippet ring(left: string, look: string, title?: string)}
+{#snippet ring(left: string, look: string, title?: string, width?: string)}
   <span
     {title}
     class="bg-canvas absolute top-[11.5px] size-[11px] rounded-full border-2 {look}"
     style:left
+    style:width
   ></span>
 {/snippet}
 
@@ -313,38 +323,45 @@
           )}
         {/each}
         {#each schedules as s (s.name)}
-          {@const past = thinned(s.runs.map((r) => r.due_ms).filter((t) => t <= now), scale, now)}
-          {@const next = thinned(
-            s.upcoming.filter((t) => t > now && t < now + AHEAD_MS),
-            scale,
-            now,
-          )}
+          {@const past = marks(s.ran)}
+          {@const next = marks(s.upcoming.filter(([first, last]) => last > now && first < now + AHEAD_MS))}
+          {@const words = cadence(s, now)}
+          {@const lastMissed = s.missed.at(-1)}
           {#snippet label()}
             <span class="code max-w-full flex-none truncate text-[12.5px] font-medium max-md:text-xs md:max-w-[75%]" title={s.name}>{s.name}</span>
           {/snippet}
           {#snippet value()}
             <span class="text-ink-2 font-normal">
-              {s.active ? (s.words ? s.words.charAt(0).toLowerCase() + s.words.slice(1) : s.cron) : "paused"}
+              {!s.active ? "paused" : s.words ? words.charAt(0).toLowerCase() + words.slice(1) : words}
             </span>
           {/snippet}
           {#snippet plot()}
-            {#each past as t (t)}
+            {#each past.bands as band (band.from)}
+              <span class="bg-line absolute top-3 h-2.5" style:left="{band.from}%" style:width="{band.to - band.from}%"></span>
+            {/each}
+            {#each next.bands as band (band.from)}
+              <span class="bg-bar-3 absolute top-3 h-2.5" style:left="{band.from}%" style:width="{band.to - band.from}%"></span>
+            {/each}
+            {#each past.single as t (t)}
               <span class="border-line-2 absolute top-3 h-2.5 border-l-[1.5px]" style:left="{x(t)}%"></span>
             {/each}
-            {#each next as t (t)}
+            {#each next.single as t (t)}
               <span class="border-ink absolute top-[9px] h-4 border-l-2" style:left="{x(t)}%"></span>
             {/each}
-            {#each thinned(s.missed, scale, now, 1) as t (t)}
+            {#each s.missed as [first, last, n] (first)}
               {@render ring(
-                `calc(${x(t)}% - 5.5px)`,
+                `calc(${x(first)}% - 5.5px)`,
                 s.active ? "border-warn" : "border-ink-3 border-dashed !border-[1.5px]",
-                `Nothing ran at ${when(t, now)}`,
+                n === 1
+                  ? `Nothing ran ${atWhen(first, now)}`
+                  : `Nothing ran ${n} times from ${when(first, now)} to ${when(last, now)}`,
+                n === 1 ? undefined : `calc(${x(last) - x(first)}% + 11px)`,
               )}
             {/each}
-            {#if s.missed.length > 0}
+            {#if lastMissed}
               {@render aside(
                 missedInWords(s, schedules, now),
-                `calc(${x(s.missed[s.missed.length - 1])}% + 13px)`,
+                `calc(${x(lastMissed[1])}% + 13px)`,
                 undefined,
                 s.active ? "text-ink font-medium" : "text-ink-2",
               )}

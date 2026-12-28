@@ -140,10 +140,13 @@ export function whenInText(ms: number, now: number): string {
   return when(ms, now);
 }
 
-/** `just now`, `4 min ago`. */
-export function ago(ms: number, now: number): string {
-  const passed = now - ms;
-  return passed < 5 * SECOND ? "just now" : `${elapsed(passed)} ago`;
+/** `at 14:36`, `yesterday at 14:36`, `on Sun at 14:36`, `on 12 Dec at 14:36`. */
+export function atWhen(ms: number, now: number): string {
+  const days = daysAgo(ms, now);
+  if (days === 0) return `at ${clock(ms)}`;
+  if (days === 1) return `yesterday at ${clock(ms)}`;
+  if (days === -1) return `tomorrow at ${clock(ms)}`;
+  return `on ${Math.abs(days) < 7 ? formatters.weekday.format(ms) : date(ms)} at ${clock(ms)}`;
 }
 
 /** An ID short enough for a label. IDs somebody chose stay whole. */
@@ -160,5 +163,7 @@ export function shortVersion(version: string): string {
 
 /** Only the screens that are still to be replaced use this one. */
 export function formatRelative(iso: string | null | undefined): string {
-  return iso ? ago(new Date(iso).getTime(), Date.now()) : "—";
+  if (!iso) return "—";
+  const passed = Date.now() - new Date(iso).getTime();
+  return passed < 5 * SECOND ? "just now" : `${elapsed(passed)} ago`;
 }

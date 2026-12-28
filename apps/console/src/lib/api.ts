@@ -202,6 +202,8 @@ export type QueueActivity = {
   taken: number;
   /** when it could first have started, how long it then waited, index into `names` */
   runs: [number, number, number][];
+  /** how long runs waited, shortest first: all of them, or enough to show the spread */
+  waits: number[];
   wait_p50_ms: number | null;
   wait_p95_ms: number | null;
   wait_max_ms: number | null;
@@ -214,6 +216,9 @@ export type QueueActivity = {
   holding: HeldSlot[];
   sources: { kind: "schedule" | "workflow" | "app"; name: string | null; count: number }[];
 };
+
+/** Due times in a row: the first, the last, and how many. */
+export type Stretch = [number, number, number];
 
 export type ScheduledRun = {
   due_ms: number;
@@ -231,9 +236,13 @@ export type ScheduleActivity = {
   active: boolean;
   queue_name: string | null;
   automatic_backfill: boolean;
-  runs: ScheduledRun[];
-  missed: number[];
-  upcoming: number[];
+  /** Those too close together for a chart to tell apart are one stretch. */
+  ran: Stretch[];
+  failed: number[];
+  by_hand: number[];
+  missed: Stretch[];
+  truncated_ms: number | null;
+  upcoming: Stretch[];
   next_ms: number | null;
   recent: ScheduledRun[];
   usual_ms: number | null;

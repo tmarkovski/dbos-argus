@@ -21,7 +21,6 @@ def _zone(name: str | None) -> tzinfo:
         return UTC
 
 
-@lru_cache(maxsize=512)
 def due_times(
     expression: str, time_zone: str | None, from_ms: int, until_ms: int, limit: int
 ) -> tuple[int, ...]:
@@ -41,6 +40,56 @@ def due_times(
         return tuple(out)
     except (ValueError, KeyError):
         return ()
+
+
+_CHUNK_MS = 6 * 3_600_000
+
+
+@lru_cache(maxsize=8192)
+def _due_in_chunk(expression: str, time_zone: str | None, chunk: int) -> tuple[int, ...]:
+    from_ms = chunk * _CHUNK_MS
+    return due_times(expression, time_zone, from_ms - 1, from_ms + _CHUNK_MS - 1, _CHUNK_MS)
+
+
+def first_due(
+    expression: str, time_zone: str | None, from_ms: int, until_ms: int, limit: int
+) -> list[int]:
+    """The first `limit` due times from `from_ms` to `until_ms`, oldest first.
+
+    Worked out six hours at a time and kept, because a month of them takes a while and
+    is nearly the same month at the next refresh."""
+    out: list[int] = []
+    for chunk in range(from_ms // _CHUNK_MS, until_ms // _CHUNK_MS + 1):
+        out += [t for t in _due_in_chunk(expression, time_zone, chunk) if from_ms <= t <= until_ms]
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
+def last_due(
+    expression: str, time_zone: str | None, from_ms: int, until_ms: int, limit: int
+) -> list[int]:
+    """The last `limit` of them, oldest first."""
+    out: list[int] = []
+    for chunk in range(until_ms // _CHUNK_MS, from_ms // _CHUNK_MS - 1, -1):
+        times = _due_in_chunk(expression, time_zone, chunk)
+        out += [t for t in reversed(times) if from_ms <= t <= until_ms]
+        if len(out) >= limit:
+            break
+    return out[:limit][::-1]
+
+
+def due_time_in(workflow_id: str, schedule_name: str) -> int | None:
+    """The time a scheduled run was due, which DBOS puts in its ID:
+    `sched-<schedule>-<ISO time>`. None for one that somebody triggered."""
+    prefix = f"sched-{schedule_name}-"
+    if not workflow_id.startswith(prefix):
+        return None
+    try:
+        due = datetime.fromisoformat(workflow_id[len(prefix) :])
+    except ValueError:
+        return None
+    return round((due if due.tzinfo else due.replace(tzinfo=UTC)).timestamp() * 1000)
 
 
 @lru_cache(maxsize=512)

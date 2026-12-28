@@ -2,8 +2,8 @@
  * Geometry of the Now view: time runs away from the present in both directions on
  * a log scale, so that the last seconds and the last day fit on one line.
  */
-import type { LiveRun, ScheduleActivity } from "./api";
-import { DAY, HOUR, inWords, plural, whenInText } from "./format";
+import type { LiveRun } from "./api";
+import { DAY, HOUR, inWords, plural } from "./format";
 
 const MINUTE = 60_000;
 /** How far ahead the view reaches. */
@@ -81,16 +81,4 @@ export function thinned(times: number[], scale: NowScale, now: number, gap = 0.4
     if (kept.every((k) => Math.abs(scale.x(k) - scale.x(t)) > gap)) kept.push(t);
   }
   return kept.sort((a, b) => a - b);
-}
-
-/** `Nothing ran at 02:00, though other schedules did`. */
-export function missedInWords(s: ScheduleActivity, others: ScheduleActivity[], now: number): string {
-  const n = s.missed.length;
-  const last = s.missed[n - 1];
-  const at = whenInText(last, now);
-  const text = n === 1 ? `Nothing ran at ${at}` : `Nothing ran ${n} times, last at ${at}`;
-  const near = others.some(
-    (o) => o !== s && o.runs.some((r) => Math.abs(r.due_ms - last) <= 30 * MINUTE),
-  );
-  return s.active && near ? `${text}, though other schedules did` : text;
 }

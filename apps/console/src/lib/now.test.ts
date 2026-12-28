@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { HOUR, liveRun, MINUTE, NOW, ran, schedule, SECOND } from "./fixtures.js";
-import { apart, missedInWords, nowScale, onTheBar, thinned } from "./now.js";
+import { HOUR, liveRun, MINUTE, NOW, SECOND } from "./fixtures.js";
+import { apart, nowScale, onTheBar, thinned } from "./now.js";
 
 describe("the scale around now", () => {
   it("keeps order and gives the last minute as much room as hours", () => {
@@ -45,19 +45,5 @@ describe("words on the board", () => {
     expect(onTheBar(liveRun({ attempts: 3, wait }))).toBe("Started three times, waiting for a message");
     expect(onTheBar(liveRun({ wait }))).toBe("Waiting for a message");
     expect(onTheBar(liveRun({ active_children: 2 }))).toBe("Waiting for 2 runs it started");
-  });
-
-  it("mentions other schedules only if they ran at about that time", () => {
-    const two = new Date(NOW).setHours(2, 0, 0, 0);
-    const missed = schedule({ missed: [two] });
-    expect(missedInWords(missed, [missed, schedule({ runs: [ran(two)] })], NOW)).toBe(
-      "Nothing ran at 02:00, though other schedules did",
-    );
-    expect(missedInWords(missed, [missed, schedule({ runs: [ran(two + 5 * HOUR)] })], NOW)).toBe(
-      "Nothing ran at 02:00",
-    );
-    expect(missedInWords({ ...missed, active: false }, [schedule({ runs: [ran(two)] })], NOW)).toBe(
-      "Nothing ran at 02:00",
-    );
   });
 });

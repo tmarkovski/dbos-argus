@@ -4,11 +4,17 @@ on both dialects."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
 from dbos_argus import main
-from dbos_argus.activity import EMPTY_ACTIVITY_ROWS, build_activity, read_activity_rows
+from dbos_argus.activity import (
+    EMPTY_ACTIVITY_ROWS,
+    ScheduleActivity,
+    build_activity,
+    read_activity_rows,
+)
 from dbos_argus.db import run_reads
 from dbos_argus.db.base import ArgusDB
 from dbos_argus.db.run_reads import RunScope
@@ -392,9 +398,9 @@ async def test_activity(populated_db: DB) -> None:
     schedules = {s.name: s for s in activity.schedules}
     ticks = schedules["tick"]
     assert (ticks.words, ticks.active, ticks.usual_ms) == ("Every 10 min", True, 1_000)
-    assert [r.due_ms for r in ticks.runs] == ran
-    assert ticks.missed == [start + 20 * minute]
-    assert ticks.upcoming == [start + 70 * minute, start + 80 * minute]
+    assert ticks.ran == [(at, at, 1) for at in ran]
+    assert ticks.missed == [(start + 20 * minute,) * 2 + (1,)]
+    assert ticks.upcoming == [(start + m * minute,) * 2 + (1,) for m in (70, 80)]
     assert ticks.next_ms == start + 70 * minute
     assert [r.status for r in ticks.recent].count(None) == 1
     # It has never run, so nothing says it already existed at any due time.
@@ -405,6 +411,7 @@ async def test_activity(populated_db: DB) -> None:
     mail = queues["mail"]
     assert (mail.taken, mail.limits, mail.wait_max_ms, mail.slow) == (2, None, 12_000, 1)
     assert {(at, wait) for at, wait, _ in mail.runs} == {(start, 100), (start + 1_005, 12_000)}
+    assert mail.waits == [100, 12_000]
     assert [h.workflow_id for h in mail.holding] == ["held"]
     assert {(s.kind, s.name, s.count) for s in mail.sources} == {
         ("app", None, 2),
@@ -451,12 +458,62 @@ async def test_schedule_times_are_judged_from_the_first_known_run(populated_db: 
     [ticks] = [s for s in activity.schedules if s.name == "tick"]
     # Not 10 past, before which the expression was another one, and not the last
     # one, which may still turn up.
-    assert ticks.missed == [start + 30 * minute, start + 50 * minute]
-    assert [r.due_ms for r in ticks.runs] == [
-        *(start + m * minute for m in (5, 20, 40)),
-        start + 45 * minute + 40,
-    ]
+    assert ticks.missed == [(start + m * minute,) * 2 + (1,) for m in (30, 50)]
+    assert ticks.ran == [(start + m * minute,) * 2 + (1,) for m in (5, 20, 40)]
+    assert ticks.by_hand == [start + 45 * minute + 40]
     assert (ticks.upcoming, ticks.next_ms) == ([], None)
+
+
+async def test_a_schedule_that_runs_often_is_sent_as_stretches(populated_db: DB) -> None:
+    db, _ = populated_db
+    minute, hour = 60_000, 3_600_000
+    now = T0 // hour * hour + 30 * minute
+    # Every minute for three hours, but for the ten minutes when nothing ran.
+    first = now - 3 * hour
+    gap = range(now - 60 * minute, now - 50 * minute, minute)
+    due = [t for t in range(first, now - minute, minute) if t not in gap]
+    await insert(
+        db,
+        "workflow_status",
+        *(tick(at) | ({"status": "ERROR"} if at == due[5] else {}) for at in due),
+    )
+    await insert(
+        db,
+        "workflow_schedules",
+        {
+            "schedule_id": "s-1",
+            "schedule_name": "tick",
+            "status": "ACTIVE",
+            "workflow_name": "tick",
+            "schedule": "* * * * *",
+            "context": "null",
+            "automatic_backfill": False,
+        },
+    )
+
+    async def ticks(limit: int) -> ScheduleActivity:
+        rows = await db.read(read_activity_rows, now - 24 * hour, now, missing=EMPTY_ACTIVITY_ROWS)
+        runs = [r for r in rows.schedule_runs if r.schedule_name == "tick"]
+        cut = replace(rows, schedule_limit=limit, schedule_runs=runs[:limit])
+        activity = build_activity("24h", now - 24 * hour, now, cut, [], await db.list_schedules())
+        [found] = [s for s in activity.schedules if s.name == "tick"]
+        return found
+
+    all_of_them = await ticks(10_000)
+    # A chart of thirty hours can't tell marks apart that are a minute from each other.
+    assert all_of_them.ran == [
+        (first, gap[0] - minute, 120),
+        (gap[-1] + minute, due[-1], len(due) - 120),
+    ]
+    assert all_of_them.missed == [(gap[0], gap[-1], 10)]
+    assert (all_of_them.failed, all_of_them.truncated_ms) == ([due[5]], None)
+    assert all_of_them.upcoming == [(now + minute, now + 6 * hour, 360)]
+
+    newest = await ticks(100)
+    assert (newest.truncated_ms, newest.failed) == (due[-100], [])
+    assert sum(n for *_, n in newest.ran) == 100
+    assert newest.missed == all_of_them.missed
+    assert newest.upcoming == [(now + minute, now + 6 * hour, 100)]
 
 
 async def test_a_run_says_what_each_of_its_family_was_doing(

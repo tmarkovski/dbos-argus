@@ -11,6 +11,7 @@ import type {
   OverviewMessage,
   PageRun,
   Phase,
+  QueueActivity,
   QueueLimits,
   QueueState,
   RunDetail,
@@ -22,6 +23,8 @@ import type {
   RunStats,
   RunStep,
   ScheduleActivity,
+  ScheduledRun,
+  Stretch,
   TypicalStep,
   VersionUse,
   WaitingGroup,
@@ -223,8 +226,11 @@ export const schedule = (s: Partial<ScheduleActivity> = {}): ScheduleActivity =>
   active: true,
   queue_name: null,
   automatic_backfill: false,
-  runs: [],
+  ran: [],
+  failed: [],
+  by_hand: [],
   missed: [],
+  truncated_ms: null,
   upcoming: [],
   next_ms: null,
   recent: [],
@@ -235,11 +241,35 @@ export const schedule = (s: Partial<ScheduleActivity> = {}): ScheduleActivity =>
   ...s,
 });
 
-export const ran = (due_ms: number) => ({
+/** One due time, or `count` of them up to `last`. */
+export const due = (first: number, last = first, count = 1): Stretch => [first, last, count];
+
+export const scheduled = (due_ms: number, r: Partial<ScheduledRun> = {}): ScheduledRun => ({
   due_ms,
   workflow_id: `sched-${due_ms}`,
   status: "SUCCESS",
   duration_ms: SECOND,
+  ...r,
+});
+
+export const queueActivity = (q: Partial<QueueActivity> = {}): QueueActivity => ({
+  name: "billing",
+  limits: null,
+  taken: 0,
+  runs: [],
+  waits: [],
+  wait_p50_ms: null,
+  wait_p95_ms: null,
+  wait_max_ms: null,
+  slow: 0,
+  slow_first_ms: null,
+  slow_last_ms: null,
+  busiest_period: null,
+  last_started_ms: null,
+  last_used_ms: null,
+  holding: [],
+  sources: [],
+  ...q,
 });
 
 export const row = (r: Partial<RunRow> = {}): RunRow => ({

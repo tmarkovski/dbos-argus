@@ -16,6 +16,7 @@ import type {
   ScheduleActivity,
 } from "./api";
 import {
+  atWhen,
   clock,
   count,
   duration,
@@ -30,6 +31,7 @@ import {
 import { queuesHref, runHref, runsHref } from "./links";
 import { lanes, type Lane, lastStartOn, sinceWhen } from "./queues";
 import { doing, isFailed, known, waitEnds } from "./runs";
+import { othersRan, timesMissed } from "./schedules";
 
 export type Attention = {
   id: string;
@@ -413,30 +415,27 @@ function manyLateMessages(late: OverviewMessage[], runs: number): Attention {
 
 // --- schedules ------------------------------------------------------------------
 
-/** Two schedules this close together would have been missed for the same reason. */
-const NEARBY_MS = 30 * MINUTE;
-
 function missedSchedules(activity: Activity, now: number): Attention[] {
   const active = activity.schedules.filter((s) => s.active);
-  const ran = active.flatMap((s) => s.runs.map((r) => r.due_ms)).sort((a, b) => a - b);
   const missed = active.filter((s) => s.missed.length > 0);
   const [alone, together]: ScheduleActivity[][] = [[], []];
   for (const s of missed) {
-    const others = s.missed.some((at) => ran.some((t) => Math.abs(t - at) <= NEARBY_MS));
-    (others ? alone : together).push(s);
+    (s.missed.some((m) => othersRan(s, active, m)) ? alone : together).push(s);
   }
   const items = alone.map((s) => missedSchedule(s, true, now));
   if (together.length === 1) items.push(missedSchedule(together[0], false, now));
   if (together.length > 1) {
-    const times = together.flatMap((s) => s.missed).sort((a, b) => a - b);
+    const first = Math.min(...together.map((s) => s.missed[0][0]));
+    const last = Math.max(...together.map((s) => s.missed.at(-1)?.[1] ?? 0));
+    const times = together.reduce((n, s) => n + timesMissed(s), 0);
     items.push({
       id: "schedules",
       kind: "warn",
       score: 40,
       title: "No schedule ran for a while",
-      detail: `Nothing from ${when(times[0], now)} to ${when(times.at(-1) ?? now, now)}, on ${together.length} schedules.`,
+      detail: `Nothing from ${when(first, now)} to ${when(last, now)}, on ${together.length} schedules.`,
       explanation:
-        `${plural(times.length, "due time")} on ${together.length} schedules passed without a run. ` +
+        `${plural(times, "due time")} on ${together.length} schedules passed without a run. ` +
         "That is what it looks like when the application was down.",
       action: { label: "Show the schedules", href: queuesHref() },
       workflow: null,
@@ -446,9 +445,10 @@ function missedSchedules(activity: Activity, now: number): Attention[] {
 }
 
 function missedSchedule(s: ScheduleActivity, othersRan: boolean, now: number): Attention {
-  const n = s.missed.length;
-  const [first, last] = [s.missed[0], s.missed[n - 1]];
-  const times = n === 1 ? `at ${when(first, now)}` : `${n} times from ${when(first, now)} to ${when(last, now)}`;
+  const n = timesMissed(s);
+  const [first, last] = [s.missed[0][0], s.missed.at(-1)?.[1] ?? now];
+  const times =
+    n === 1 ? atWhen(first, now) : `${count(n)} times from ${when(first, now)} to ${when(last, now)}`;
   const though = othersRan ? ", though other schedules did" : "";
   return {
     id: `schedule:${s.name}`,

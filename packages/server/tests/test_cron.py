@@ -7,7 +7,14 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
-from dbos_argus.cron import describe, due_times, previous_due_times
+from dbos_argus.cron import (
+    describe,
+    due_time_in,
+    due_times,
+    first_due,
+    last_due,
+    previous_due_times,
+)
 
 
 def ms(*parts: int, zone: str = "UTC") -> int:
@@ -35,6 +42,27 @@ def test_due_times_follow_the_time_zone_across_a_clock_change() -> None:
 def test_seconds_come_first() -> None:
     noon = ms(2026, 6, 1, 12)
     assert due_times("30 * * * * *", None, noon, noon + 60_000, 9) == (noon + 30_000,)
+
+
+def test_a_stretch_of_due_times_is_the_same_worked_out_in_pieces() -> None:
+    start = ms(2025, 6, 15, 3, 30)
+    end = ms(2025, 6, 16, 18, 0)
+    every = list(due_times("*/7 * * * *", "Europe/Berlin", start - 1, end, 9_999))
+    assert (every[0], every[-1]) == (ms(2025, 6, 15, 3, 35), ms(2025, 6, 16, 18, 0))
+    assert first_due("*/7 * * * *", "Europe/Berlin", start, end, 9_999) == every
+    assert last_due("*/7 * * * *", "Europe/Berlin", start, end, 9_999) == every
+    assert first_due("*/7 * * * *", "Europe/Berlin", start, end, 60) == every[:60]
+    assert last_due("*/7 * * * *", "Europe/Berlin", start, end, 60) == every[-60:]
+    assert first_due("no such thing", None, start, end, 60) == []
+
+
+def test_the_id_of_a_scheduled_run_says_when_it_was_due() -> None:
+    due = ms(2025, 6, 15, 2, 0)
+    assert due_time_in("sched-a-b-2025-06-15T02:00:00+00:00", "a-b") == due
+    assert due_time_in("sched-a-b-2025-06-14T22:00:00-04:00", "a-b") == due
+    assert due_time_in("sched-a-b-trigger-2025-06-15T02:00:00+00:00", "a-b") is None
+    assert due_time_in("sched-a-b-2025-06-15T02:00:00+00:00", "a") is None
+    assert due_time_in("something else", "a-b") is None
 
 
 def test_previous_due_times_are_oldest_first() -> None:

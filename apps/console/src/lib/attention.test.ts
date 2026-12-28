@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { attention, calm } from "./attention.js";
 import {
   activity,
+  due,
   failure,
   HOUR,
   limits,
@@ -11,7 +12,6 @@ import {
   NOW,
   overview,
   queue,
-  ran,
   schedule,
   SECOND,
   stats,
@@ -207,8 +207,8 @@ describe("schedules", () => {
     const [item] = look({
       activity: activity({
         schedules: [
-          schedule({ missed: [at(2)] }),
-          schedule({ name: "rollup", runs: [ran(at(2)), ran(at(3))] }),
+          schedule({ missed: [due(at(2))] }),
+          schedule({ name: "rollup", ran: [due(at(2)), due(at(3))] }),
         ],
       }),
     });
@@ -220,8 +220,8 @@ describe("schedules", () => {
     const found = look({
       activity: activity({
         schedules: [
-          schedule({ missed: [at(2)] }),
-          schedule({ name: "rollup", missed: [at(1), at(2), at(3)], runs: [ran(at(9))] }),
+          schedule({ missed: [due(at(2))] }),
+          schedule({ name: "rollup", missed: [due(at(1), at(3), 3)], ran: [due(at(9))] }),
         ],
       }),
     });
@@ -230,7 +230,7 @@ describe("schedules", () => {
   });
 
   it("doesn't mind a paused one", () => {
-    expect(titles({ activity: activity({ schedules: [schedule({ active: false, missed: [at(2)] })] }) })).toEqual([]);
+    expect(titles({ activity: activity({ schedules: [schedule({ active: false, missed: [due(at(2))] })] }) })).toEqual([]);
   });
 });
 

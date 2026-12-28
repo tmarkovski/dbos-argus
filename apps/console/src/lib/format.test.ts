@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  ago,
+  atWhen,
   duration,
   elapsed,
   inWords,
@@ -85,9 +85,12 @@ describe("times", () => {
     expect(whenInText(at(2026, 11, 28, 0, 1), now)).toBe("00:01");
   });
 
-  it("says how long ago", () => {
-    expect(ago(now - 2_000, now)).toBe("just now");
-    expect(ago(now - 240_000, now)).toBe("4 min ago");
+  it("can follow a verb", () => {
+    expect(atWhen(at(2026, 11, 28, 2), now)).toBe("at 02:00");
+    expect(atWhen(at(2026, 11, 27, 23, 59), now)).toBe("yesterday at 23:59");
+    expect(atWhen(at(2026, 11, 29, 2), now)).toBe("tomorrow at 02:00");
+    expect(atWhen(at(2026, 11, 25, 2), now)).toBe("on Fri at 02:00");
+    expect(atWhen(at(2026, 11, 12, 2), now)).toBe("on 12 Dec at 02:00");
   });
 });
 

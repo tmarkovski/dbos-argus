@@ -10,23 +10,23 @@ ran: pausing or editing a schedule leaves no record.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from .cron import describe, due_times, previous_due_times
+from .cron import describe, due_times, first_due, last_due, previous_due_times
 from .db import run_reads
 from .db.common import read_application_versions
 from .db.rows import ApplicationVersionRow, QueueRow, ScheduleRow
-from .db.run_reads import RunRecord, ScheduleHistoryRow, SourceRow
+from .db.run_reads import RunRecord, ScheduledRunRow, ScheduleHistoryRow, SourceRow
 from .db.run_stats import group_by, percentile
 from .decoding import call_label
 from .live import QueueLimits, latest_version, queue_limits
 from .overview import RANGES, OverviewRange
+from .workflow_status import ERROR_STATUSES
 
 _DAY = 86_400_000
 _HISTORY_DAYS = 30
@@ -34,7 +34,15 @@ _HISTORY_DAYS = 30
 _MAX_QUEUE_RUNS = 20_000
 # Bars a row of the chart has room for.
 _MAX_BARS = 700
-_MAX_DUE = 1500
+# Dots that are enough to show how waits are spread.
+_MAX_DOTS = 200
+# Marks of a schedule closer together than this fraction of the chart look like one.
+_MARKS_ACROSS = 350
+# Newest runs read for one schedule, which is a week of one that runs every minute,
+# and for all of them together. As many due times are worked out.
+_MAX_DUE = 10_100
+_MAX_DUE_IN_ALL = 50_000
+_MAX_FAILED = 500
 _RECENT_TIMES = 40
 _FAR_FUTURE_MS = 4_000_000_000_000
 _HOLDERS_PER_QUEUE = 20
@@ -68,6 +76,9 @@ class QueueActivity(BaseModel):
     # (when it could first have started, how long it then waited, index into
     # `names`), oldest first. On a busy queue, the longest wait in each stretch.
     runs: list[tuple[int, int, int]]
+    # How long runs waited, shortest first: every run's wait, or as many from evenly
+    # along the way as make the same picture.
+    waits: list[int]
     wait_p50_ms: float | None
     wait_p95_ms: float | None
     wait_max_ms: int | None
@@ -82,6 +93,10 @@ class QueueActivity(BaseModel):
     last_used_ms: int | None
     holding: list[HeldSlot]
     sources: list[Source]
+
+
+# Due times in a row: the first, the last, and how many.
+Stretch = tuple[int, int, int]
 
 
 class ScheduledRun(BaseModel):
@@ -103,10 +118,20 @@ class ScheduleActivity(BaseModel):
     active: bool
     queue_name: str | None
     automatic_backfill: bool
-    # Within the window, oldest first.
-    runs: list[ScheduledRun]
-    missed: list[int]
-    upcoming: list[int]
+    # The due times of the window it ran for, oldest first. Those too close together
+    # for a chart to tell apart are one stretch.
+    ran: list[Stretch]
+    # Of these, the ones whose run failed.
+    failed: list[int]
+    # Started by somebody rather than by the clock.
+    by_hand: list[int]
+    # Due times in a row at which nothing ran.
+    missed: list[Stretch]
+    # Set when there were too many runs to read them all: what came before this isn't
+    # in here.
+    truncated_ms: int | None
+    # Like `ran`, up to the horizon. Empty while paused.
+    upcoming: list[Stretch]
     # However far off it is. None while paused.
     next_ms: int | None
     # The last times it was due, whether it ran or not.
@@ -156,12 +181,14 @@ class ActivityRows:
     labels: Mapping[str, str | None]
     sources: list[SourceRow]
     last_used: Mapping[str, int]
-    schedule_runs: list[RunRecord]
+    schedule_runs: list[ScheduledRunRow]
+    # The most of them that were read for one schedule.
+    schedule_limit: int
     history: Mapping[str, ScheduleHistoryRow]
     versions: list[ApplicationVersionRow]
 
 
-EMPTY_ACTIVITY_ROWS = ActivityRows([], [], {}, [], {}, [], {}, [])
+EMPTY_ACTIVITY_ROWS = ActivityRows([], [], {}, [], {}, [], _MAX_DUE, {}, [])
 
 
 async def read_activity_rows(
@@ -170,29 +197,21 @@ async def read_activity_rows(
     month_ago = now_ms - _HISTORY_DAYS * _DAY
     holders = await run_reads.read_queue_holders(conn, p, _HOLDERS_PER_QUEUE)
     payloads = await run_reads.read_payloads(conn, p, [h.workflow_uuid for h in holders])
+    history = await run_reads.read_schedule_history(conn, p, month_ago)
+    limit = max(_RECENT_TIMES, min(_MAX_DUE, _MAX_DUE_IN_ALL // max(1, len(history))))
     return ActivityRows(
         queue_runs=await run_reads.read_queue_runs(conn, p, since_ms, _MAX_QUEUE_RUNS),
         holders=holders,
         labels={i: call_label(x.inputs, x.serialization) for i, x in payloads.items()},
         sources=await run_reads.read_queue_sources(conn, p, since_ms),
         last_used=await run_reads.read_known_queues(conn, p, month_ago),
-        schedule_runs=await run_reads.read_schedule_runs(conn, p, month_ago, _MAX_DUE),
-        history=await run_reads.read_schedule_history(conn, p, month_ago),
+        schedule_runs=await run_reads.read_schedule_runs(
+            conn, p, month_ago, since_ms, _RECENT_TIMES, limit
+        ),
+        schedule_limit=limit,
+        history=history,
         versions=await read_application_versions(conn, p),
     )
-
-
-def scheduled_for(run: RunRecord) -> int | None:
-    """The due time a scheduled run was started for, from its ID:
-    `sched-<schedule>-<ISO time>`. None for one somebody triggered by hand."""
-    prefix = f"sched-{run.schedule_name}-"
-    if not run.workflow_uuid.startswith(prefix):
-        return None
-    try:
-        due = datetime.fromisoformat(run.workflow_uuid[len(prefix) :])
-    except ValueError:
-        return None
-    return round((due if due.tzinfo else due.replace(tzinfo=UTC)).timestamp() * 1000)
 
 
 def _busiest_period(starts: list[int], period_ms: float) -> int:
@@ -223,6 +242,12 @@ def _bars(
         if column not in tallest or tallest[column][1] < r[1]:
             tallest[column] = r
     return sorted(tallest.values())
+
+
+def _evenly(values: list[int], n: int) -> list[int]:
+    if len(values) <= n:
+        return values
+    return [values[round(i * (len(values) - 1) / (n - 1))] for i in range(n)]
 
 
 def _peak_waiting(runs: Sequence[RunRecord], since_ms: int, slice_ms: int) -> list[int]:
@@ -272,6 +297,7 @@ def _queue_activity(
         limits=limits,
         taken=len(starts),
         runs=_bars(waited, since_ms, until_ms),
+        waits=_evenly(waits, _MAX_DOTS),
         wait_p50_ms=percentile(waits, 0.5),
         wait_p95_ms=percentile(waits, 0.95),
         wait_max_ms=waits[-1] if waits else None,
@@ -312,83 +338,132 @@ def _sources(rows: Sequence[SourceRow]) -> list[Source]:
     ]
 
 
-def _due_in_window(s: ScheduleRow, from_ms: int, now_ms: int) -> tuple[int, ...]:
-    """The newest ones, when there are too many for all."""
-    until_ms = _minute(now_ms)
-    due = due_times(s.schedule, s.cron_timezone, _minute(from_ms) - 1, until_ms, _MAX_DUE + 1)
-    if len(due) <= _MAX_DUE:
-        return due
-    return previous_due_times(s.schedule, s.cron_timezone, until_ms, _MAX_DUE)
+def _stretches(times: Iterable[int], apart_ms: float) -> list[Stretch]:
+    """`times`, oldest first, with those closer together than `apart_ms` as one."""
+    out: list[Stretch] = []
+    for t in times:
+        if out and t - out[-1][1] < apart_ms:
+            first, _, n = out[-1]
+            out[-1] = (first, t, n + 1)
+        else:
+            out.append((t, t, 1))
+    return out
+
+
+def _in_a_row(due: Iterable[int], ran: Mapping[int, object]) -> list[Stretch]:
+    """The due times that nothing ran at, in stretches without a run in between."""
+    out: list[Stretch] = []
+    going = False
+    for t in due:
+        if t in ran:
+            going = False
+        elif going:
+            first, _, n = out[-1]
+            out[-1] = (first, t, n + 1)
+        else:
+            out.append((t, t, 1))
+            going = True
+    return out
+
+
+def _judged_from(times: list[int], due: list[int], known_from: int) -> int:
+    """From when on a due time without a run is one that nothing ran at.
+
+    Not before the first known run, when the schedule may not have existed. And what
+    the expression says about the past only holds from its last edit on, of which there
+    is no record except in when the runs were."""
+    ran = set(times)
+    edited = known_from
+    # A run at a time it doesn't give was started by an earlier version of it.
+    grid = set(due)
+    off_grid = [t for t in times if t not in grid and t >= min(grid, default=t + 1)]
+    if off_grid:
+        edited = min((t for t in times if t > off_grid[-1]), default=due[-1] + 1)
+    # One that skips some due times between any two runs was due less often back then.
+    skipped = skipping = 0
+    for t in due:
+        if t not in ran:
+            skipped += 1
+            continue
+        skipping = skipping + 1 if skipped else 0
+        skipped = 0
+        if skipping >= 3:
+            edited = max(edited, t)
+    return edited
 
 
 def _schedule_activity(
     s: ScheduleRow,
-    runs: list[RunRecord],
+    runs: list[ScheduledRunRow],
+    limit: int,
     history: ScheduleHistoryRow | None,
     since_ms: int,
     now_ms: int,
     horizon_ms: int,
 ) -> ScheduleActivity:
-    ran: dict[int, RunRecord] = {}
-    by_hand: list[RunRecord] = []
+    ran: dict[int, ScheduledRunRow] = {}
+    by_hand: list[int] = []
     for r in runs:
-        due = scheduled_for(r)
-        if due is None:
-            by_hand.append(r)
+        if r.due_ms is None:
+            by_hand.append(r.created_ms)
         else:
-            ran[due] = r
-
-    # A due time can only be judged from the first known run on: before it the
-    # schedule may not have existed, or its runs weren't read.
-    judged_from = min(ran, default=now_ms)
-    due_in_window = _due_in_window(s, max(since_ms, judged_from), now_ms)
-    last_times = previous_due_times(s.schedule, s.cron_timezone, _minute(now_ms), _RECENT_TIMES)
-    # What the expression says about the past only holds from the last edit on. A
-    # run at a time it doesn't give was started by an earlier version of it, so
-    # judge from the first run after that.
-    grid = {*due_in_window, *last_times}
-    off_grid = [t for t in ran if t >= min(grid, default=now_ms) and t not in grid]
-    if off_grid:
-        judged_from = min((t for t in ran if t > max(off_grid)), default=now_ms)
-
-    def missed(due: int) -> bool:
-        return judged_from <= due < now_ms - _GRACE_MS and due not in ran
-
-    def entry(due: int, r: RunRecord | None) -> ScheduledRun:
-        return ScheduledRun(
-            due_ms=due,
-            workflow_id=r.workflow_uuid if r else None,
-            status=r.status if r else None,
-            duration_ms=r.duration_ms if r else None,
-        )
-
-    recent = sorted({*ran, *(t for t in last_times if missed(t))})[-_RECENT_TIMES:]
-    in_window = [entry(t, r) for t, r in ran.items()]
-    in_window += [entry(r.created_ms, r) for r in by_hand]
+            ran[r.due_ms] = r
+    times = sorted(ran)
     minute = _minute(now_ms)
+    truncated = len(runs) >= limit
+    known_from = times[0] if times else now_ms
+    if history is not None and not truncated:
+        known_from = min(known_from, history.first_ms)
+
+    cron, zone = s.schedule, s.cron_timezone
+    last_times = previous_due_times(cron, zone, minute, _RECENT_TIMES)
+    due = last_due(cron, zone, max(since_ms, known_from), minute, limit)
+    judged_from = _judged_from(times, sorted({*last_times, *due}), known_from)
+
+    def over(t: int) -> bool:
+        return t in ran or judged_from <= t < now_ms - _GRACE_MS
+
+    missed = _in_a_row((t for t in due if t >= judged_from and over(t)), ran)
+    recent = sorted({*times, *filter(over, last_times)})
     active = s.status == "ACTIVE"
-    next_time = due_times(s.schedule, s.cron_timezone, minute, _FAR_FUTURE_MS, 1) if active else ()
+    next_time = due_times(cron, zone, now_ms, _FAR_FUTURE_MS, 1) if active else ()
+    until_ms = now_ms + horizon_ms
+    apart_ms = (until_ms - since_ms) / _MARKS_ACROSS
+    ahead = first_due(cron, zone, now_ms + 1, until_ms, limit) if active else []
+    upcoming = _stretches(ahead, apart_ms)
+    if len(ahead) >= limit:
+        # So many that they look like one line, and it goes on to the end.
+        first, _, n = upcoming[-1]
+        upcoming[-1] = (first, until_ms, n)
+    in_window = [t for t in times if t >= since_ms]
     durations = sorted(
         r.duration_ms for r in runs if r.status == "SUCCESS" and r.duration_ms is not None
     )
     return ScheduleActivity(
         name=s.schedule_name,
         workflow_name=s.workflow_name,
-        cron=s.schedule,
-        words=describe(s.schedule),
-        time_zone=s.cron_timezone,
+        cron=cron,
+        words=describe(cron),
+        time_zone=zone,
         active=active,
         queue_name=s.queue_name,
         automatic_backfill=s.automatic_backfill,
-        runs=sorted((e for e in in_window if e.due_ms >= since_ms), key=lambda e: e.due_ms),
-        missed=[t for t in due_in_window if missed(t)],
-        upcoming=list(
-            due_times(s.schedule, s.cron_timezone, minute, _minute(now_ms + horizon_ms), 400)
-            if active
-            else ()
-        ),
+        ran=_stretches(in_window, apart_ms),
+        failed=[t for t in in_window if ran[t].status in ERROR_STATUSES][-_MAX_FAILED:],
+        by_hand=sorted(t for t in by_hand if t >= since_ms)[-_MAX_FAILED:],
+        missed=missed,
+        truncated_ms=times[0] if truncated and times and times[0] > since_ms else None,
+        upcoming=upcoming,
         next_ms=next_time[0] if next_time else None,
-        recent=[entry(t, ran.get(t)) for t in recent],
+        recent=[
+            ScheduledRun(
+                due_ms=t,
+                workflow_id=ran[t].workflow_uuid if t in ran else None,
+                status=ran[t].status if t in ran else None,
+                duration_ms=ran[t].duration_ms if t in ran else None,
+            )
+            for t in recent[-_RECENT_TIMES:]
+        ],
         usual_ms=percentile(durations, 0.5),
         history_runs=history.runs if history else 0,
         history_failed=history.failed if history else 0,
@@ -431,6 +506,7 @@ def build_activity(
         _schedule_activity(
             s,
             by_schedule.get(s.schedule_name, []),
+            rows.schedule_limit,
             rows.history.get(s.schedule_name),
             since_ms,
             now_ms,
@@ -439,9 +515,10 @@ def build_activity(
         for s in schedules
     ]
     scheduled = [0] * _SLICES
-    for s in schedule_rows:
-        for r in s.runs:
-            scheduled[min(_SLICES - 1, max(0, (r.due_ms - since_ms) // slice_ms))] += 1
+    known = {s.schedule_name for s in schedules}
+    for r in rows.schedule_runs:
+        if r.due_ms is not None and r.due_ms >= since_ms and r.schedule_name in known:
+            scheduled[min(_SLICES - 1, (r.due_ms - since_ms) // slice_ms)] += 1
 
     peaks = _peak_waiting(rows.queue_runs, since_ms, slice_ms)
     truncated = len(rows.queue_runs) >= _MAX_QUEUE_RUNS

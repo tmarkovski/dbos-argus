@@ -19,6 +19,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from ..cron import due_time_in
 from ..workflow_status import ACTIVE_STATUSES_SQL, ERROR_STATUSES_SQL, EXECUTING_STATUSES_SQL
 from .rows import StepRow
 from .run_stats import Run
@@ -605,29 +606,54 @@ async def read_known_queues(conn: AsyncConnection, p: str, since_ms: int) -> dic
     return {r.queue_name: r.last_ms for r in rows}
 
 
+@dataclass(frozen=True)
+class ScheduledRunRow:
+    workflow_uuid: str
+    schedule_name: str
+    # None when somebody triggered it.
+    due_ms: int | None
+    status: str
+    created_ms: int
+    duration_ms: int | None
+
+
 async def read_schedule_runs(
-    conn: AsyncConnection, p: str, since_ms: int, per_schedule: int
-) -> list[RunRecord]:
-    """The latest runs of each schedule, newest first."""
+    conn: AsyncConnection, p: str, oldest_ms: int, since_ms: int, last: int, limit: int
+) -> list[ScheduledRunRow]:
+    """For each schedule its runs since `since_ms`, up to the newest `limit`, and in any
+    case its `last` ones. None from before `oldest_ms`. Newest first."""
     rows = await conn.execute(
         text(
             f"""
             SELECT * FROM (
-                SELECT {_RUN_COLUMNS},
+                SELECT ws.workflow_uuid, ws.schedule_name, ws.status, ws.created_at,
+                    ws.started_at_epoch_ms, ws.completed_at,
                     ROW_NUMBER() OVER (
                         PARTITION BY ws.schedule_name
                         ORDER BY ws.created_at DESC, ws.workflow_uuid
                     ) AS place
                 FROM {p}workflow_status ws
-                WHERE ws.schedule_name IS NOT NULL AND ws.created_at >= :since_ms
+                WHERE ws.schedule_name IS NOT NULL AND ws.created_at >= :oldest_ms
             ) scheduled
-            WHERE place <= :per_schedule
+            WHERE place <= :last OR (created_at >= :since_ms AND place <= :limit)
             ORDER BY schedule_name, place
             """
         ),
-        {"since_ms": since_ms, "per_schedule": per_schedule},
+        {"oldest_ms": oldest_ms, "since_ms": since_ms, "last": last, "limit": limit},
     )
-    return [_to_run(r) for r in rows]
+    return [
+        ScheduledRunRow(
+            workflow_uuid=r.workflow_uuid,
+            schedule_name=r.schedule_name,
+            due_ms=due_time_in(r.workflow_uuid, r.schedule_name),
+            status=r.status,
+            created_ms=r.created_at,
+            duration_ms=max(0, r.completed_at - (r.started_at_epoch_ms or r.created_at))
+            if r.completed_at is not None
+            else None,
+        )
+        for r in rows
+    ]
 
 
 async def read_schedule_history(
