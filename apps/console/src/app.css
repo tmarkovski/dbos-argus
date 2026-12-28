@@ -201,6 +201,10 @@
     );
     box-shadow: inset 0 0 0 1px var(--bar-2);
   }
+  /* Time spent in a queue: nothing happened, so there is no bar. */
+  .dashes {
+    background: repeating-linear-gradient(90deg, var(--ink-3) 0 4px, transparent 4px 7px);
+  }
   /* A link that has to look like one without shouting. */
   .quiet-link {
     text-decoration: underline;

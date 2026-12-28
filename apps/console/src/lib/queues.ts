@@ -6,7 +6,7 @@
  * run last started, and which version each run was queued for.
  */
 import type { Live, QueueLimits, QueueState, VersionUse, WaitingGroup, WaitingRun } from "./api";
-import { count, duration, inWords, when } from "./format";
+import { count, duration, inWords, shortVersion, when } from "./format";
 
 export type Slots = {
   used: number;
@@ -189,7 +189,7 @@ export function whyWaiting(lane: Pick<Lane, "reason" | "slots">, now: number): s
   const { reason, slots } = lane;
   switch (reason.kind) {
     case "version":
-      return `Queued for ${reason.version}, and no worker has run that ${sinceWhen(reason.lastStart, now)}`;
+      return `Queued for ${shortVersion(reason.version)}, and no worker has run that ${sinceWhen(reason.lastStart, now)}`;
     case "full":
       if (slots && isFull(slots)) {
         if (slots.total === 1) return "One at a time, behind the run that has the slot";
@@ -208,13 +208,36 @@ export function whyWaiting(lane: Pick<Lane, "reason" | "slots">, now: number): s
   }
 }
 
+/** The same in a few words, for a column of them. */
+export function waitInBrief(lane: Pick<Lane, "reason" | "slots">, now: number): string {
+  const { reason, slots } = lane;
+  switch (reason.kind) {
+    case "version":
+      return `Stuck. No ${shortVersion(reason.version)} worker ${sinceWhen(reason.lastStart, now)}`;
+    case "full":
+      if (!slots || !isFull(slots)) return "Every slot is taken";
+      if (slots.total === 1) return "One runs at a time";
+      return slots.total !== null
+        ? `All ${count(slots.total)} slots are taken`
+        : `${count(slots.perWorker ?? 0)} at a time per worker`;
+    case "rate":
+      return `At most ${rateLimit(reason.max, reason.periodSec)}`;
+    case "idle":
+      return slots && (slots.total ?? slots.perWorker) !== null
+        ? "Slots are free, but none has started"
+        : "No worker takes these";
+    case "soon":
+      return "Waiting for a worker";
+  }
+}
+
 /** `6 waiting for a 1.44.1 worker`, for a list of queues. */
 export function waitingInShort(n: number, lane: Pick<Lane, "reason" | "slots">): string {
   const waiting = `${count(n)} waiting`;
   const { reason, slots } = lane;
   switch (reason.kind) {
     case "version":
-      return `${waiting} for a ${reason.version} worker`;
+      return `${waiting} for a ${shortVersion(reason.version)} worker`;
     case "idle":
       return slots && (slots.total ?? slots.perWorker) !== null
         ? `${waiting}, though slots are free`

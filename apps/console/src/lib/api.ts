@@ -295,6 +295,7 @@ export type RunRow = {
 };
 
 export type RunFold = {
+  key: string;
   kind: "queued" | "delayed" | "failed" | "scheduled";
   name: string | null;
   count: number;

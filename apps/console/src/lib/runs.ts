@@ -47,6 +47,16 @@ export function isOverdue(startedMs: number, usual: Usual | undefined, now: numb
   return past !== null && now - startedMs > past.p95_ms;
 }
 
+/** Going for longer than it should, or started again and again. */
+export function isTroubled(
+  run: { status: string; started_ms: number | null; attempts: number },
+  usual: Usual | undefined,
+  now: number,
+): boolean {
+  if (!isRunning(run.status) || run.started_ms === null) return false;
+  return run.attempts > 2 || isOverdue(run.started_ms, usual, now);
+}
+
 type Going = {
   started_ms: number | null;
   deadline_ms: number | null;

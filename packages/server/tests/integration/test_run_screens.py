@@ -163,6 +163,7 @@ async def test_run_list_puts_alike_runs_on_one_line(populated_db: DB) -> None:
     [tick] = listed.finished.folds
     assert (tick.kind, tick.schedule_name, tick.count) == ("scheduled", "tick", 4)
     assert (listed.finished.count, listed.finished.shown) == (8, 6)
+    assert len({queued.key, declined.key, tick.key}) == 3
 
     # Only what arrived in the range, unless the run is still going, as is the one
     # the fixture's own message went to.

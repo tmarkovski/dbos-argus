@@ -7,6 +7,7 @@ failures with one error, runs of one schedule.
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -76,6 +77,8 @@ class PartitionCount(BaseModel):
 
 
 class RunFold(BaseModel):
+    # The same for the same kind of runs from one reading to the next.
+    key: str
     kind: Literal["queued", "delayed", "failed", "scheduled"]
     name: str | None
     count: int
@@ -312,6 +315,10 @@ async def search_runs(
     )
 
 
+def _fold_key(*parts: str | None) -> str:
+    return json.dumps(parts, ensure_ascii=False)
+
+
 class _Builder:
     def __init__(self, rows: RunListRows, now_ms: int) -> None:
         self._rows = rows
@@ -389,6 +396,7 @@ class _Builder:
             versions = sorted({m.run.application_version for m in members}, key=lambda v: v or "")
             folds.append(
                 RunFold(
+                    key=_fold_key(status, queue_name, name),
                     kind="delayed" if status == "DELAYED" else "queued",
                     name=name,
                     count=count,
@@ -434,7 +442,7 @@ class _Builder:
 
         singles: list[RunRow] = []
         folds: list[RunFold] = []
-        for members in group_by(self._rows.failed, alike).values():
+        for kind, members in group_by(self._rows.failed, alike).items():
             if len(members) == 1:
                 singles.append(self.row(members[0]))
                 continue
@@ -443,6 +451,7 @@ class _Builder:
             durations = sorted(r.duration_ms for r in members if r.duration_ms is not None)
             folds.append(
                 RunFold(
+                    key=_fold_key(*kind),
                     kind="failed",
                     name=latest.name,
                     count=len(members),
@@ -481,6 +490,7 @@ class _Builder:
             )
             folds.append(
                 RunFold(
+                    key=_fold_key("scheduled", schedule_name, name),
                     kind="scheduled",
                     name=name,
                     count=len(members),

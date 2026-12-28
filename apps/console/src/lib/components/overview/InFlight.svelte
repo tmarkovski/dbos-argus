@@ -3,7 +3,7 @@
   import { clock } from "$lib/clock.svelte";
   import { count, elapsed, shortId } from "$lib/format";
   import { runHref, runsHref } from "$lib/links";
-  import { doingInFull, isOverdue } from "$lib/runs";
+  import { doingInFull, isTroubled } from "$lib/runs";
   import Glyph from "../Glyph.svelte";
 
   let { live }: { live: Live } = $props();
@@ -15,7 +15,7 @@
     const now = clock.now;
     const described = live.runs.map((run) => {
       const usual = live.usual[run.name ?? ""];
-      const troubled = run.attempts > 2 || isOverdue(run.started_ms, usual, now);
+      const troubled = isTroubled(run, usual, now);
       return { run, troubled, text: doingInFull(run, usual, now) };
     });
     const groups = Map.groupBy(described, (d) => `${d.run.name}\n${d.troubled}\n${d.text}`);

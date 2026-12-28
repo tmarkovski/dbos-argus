@@ -15,7 +15,18 @@ import type {
   OverviewMessage,
   ScheduleActivity,
 } from "./api";
-import { clock, count, duration, elapsed, InWords, inWords, list, plural, when } from "./format";
+import {
+  clock,
+  count,
+  duration,
+  elapsed,
+  InWords,
+  inWords,
+  list,
+  plural,
+  shortVersion,
+  when,
+} from "./format";
 import { queuesHref, runHref, runsHref } from "./links";
 import { lanes, type Lane, lastStartOn, sinceWhen } from "./queues";
 import { doing, isFailed, known, waitEnds } from "./runs";
@@ -92,9 +103,9 @@ function stuckInQueue(group: Lane[], now: number): Attention {
       ...base,
       score: 100 + Math.min(9, Math.log10(n) * 3),
       title: `${what} ${n === 1 ? "is" : "are"} stuck`,
-      detail: `Queued for ${reason.version}, and no worker has run that ${sinceWhen(reason.lastStart, now)}.`,
+      detail: `Queued for ${shortVersion(reason.version)}, and no worker has run that ${sinceWhen(reason.lastStart, now)}.`,
       explanation:
-        `${n === 1 ? "It was" : "They were"} queued for version ${reason.version}, and DBOS only ` +
+        `${n === 1 ? "It was" : "They were"} queued for version ${shortVersion(reason.version)}, and DBOS only ` +
         `hands a run to a worker on the same version. ${oldest}`,
       action: {
         label: `Show ${theRuns(n)}`,
@@ -244,12 +255,12 @@ function versionNote(run: LiveRun, live: Live, now: number): { short: string; lo
   const lastStart = lastStartOn(live.versions, run.version, app);
   const silent = lastStart === null || now - lastStart > 10 * MINUTE;
   return {
-    short: `It started on ${run.version}, and ${latest.version} is current.`,
+    short: `It started on ${shortVersion(run.version)}, and ${shortVersion(latest.version)} is current.`,
     long:
-      `It started on version ${run.version}` +
+      `It started on version ${shortVersion(run.version)}` +
       (silent
         ? `, and only a worker on that version can resume it. None has started a run ${sinceWhen(lastStart, now)}.`
-        : `, and ${latest.version} is current.`),
+        : `, and ${shortVersion(latest.version)} is current.`),
   };
 }
 
