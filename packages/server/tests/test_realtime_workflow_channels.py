@@ -23,6 +23,8 @@ def test_workflows_defaults_when_params_omitted() -> None:
         "started_before_ms": None,
         "statuses": None,
         "queue_name": None,
+        "name": None,
+        "version": None,
         "grouped": True,
         "hide_scheduled": False,
     }

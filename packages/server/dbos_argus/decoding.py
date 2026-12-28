@@ -29,6 +29,7 @@ import copyreg
 import io
 import json
 import pickle
+from dataclasses import dataclass
 from typing import Any
 
 # Allowlist of classes/functions the unpickler is allowed to actually invoke.
@@ -184,8 +185,15 @@ def _opaque_to_dict(value: _OpaqueObject) -> Any:
         fields = state.get("__dict__") or {}
         return {"__class__": qualname, **fields}
     if isinstance(state, dict):
-        # Plain object / dataclass: state IS __dict__.
-        return {"__class__": qualname, **state}
+        # Plain object / dataclass: state IS __dict__. Exceptions with extra
+        # attributes pickle as constructor args plus state, and their message is
+        # in the args.
+        positional = args[0] if args else []
+        return {
+            "__class__": qualname,
+            **({"__args__": positional} if positional else {}),
+            **state,
+        }
     if state is not None:
         return {"__class__": qualname, "__state__": state}
     if args is not None:
@@ -240,30 +248,43 @@ def _pretty(value: Any) -> str | None:
         return None
 
 
-def _try_json(raw: str) -> str | None:
+class _Undecodable:
+    """What the loaders return for a payload they can't read, since None is a
+    perfectly good decoded value."""
+
+
+_UNDECODABLE = _Undecodable()
+
+
+def _load_json(raw: str) -> Any:
     # JSON values may be stored either as a raw JSON string or as base64-
     # wrapped UTF-8 JSON bytes. Try direct first, then base64.
     try:
-        return _pretty(json.loads(raw))
-    except (json.JSONDecodeError, ValueError):
+        return json.loads(raw)
+    except ValueError:
         pass
     try:
-        decoded = base64.b64decode(raw, validate=True)
-        return _pretty(json.loads(decoded))
+        return json.loads(base64.b64decode(raw, validate=True))
     except Exception:
-        return None
+        return _UNDECODABLE
 
 
-def _try_safe_pickle(raw: str) -> str | None:
+def _load_safe_pickle(raw: str) -> Any:
     try:
-        data = base64.b64decode(raw, validate=True)
+        return _SafeUnpickler(io.BytesIO(base64.b64decode(raw, validate=True))).load()
     except Exception:
-        return None
-    try:
-        value = _SafeUnpickler(io.BytesIO(data)).load()
-    except Exception:
-        return None
-    return _pretty(value)
+        return _UNDECODABLE
+
+
+def _load(raw: str | None, serialization: str | None) -> Any:
+    if raw is None:
+        return _UNDECODABLE
+    tag = (serialization or "").lower()
+    if "json" in tag:
+        return _load_json(raw)
+    if "pickle" in tag or tag == "":
+        return _load_safe_pickle(raw)
+    return _UNDECODABLE
 
 
 def decode_dbos_value(raw: str | None, serialization: str | None) -> str | None:
@@ -272,11 +293,141 @@ def decode_dbos_value(raw: str | None, serialization: str | None) -> str | None:
     Returns None when the payload can't be decoded safely — callers should
     fall back to showing the raw on-disk value.
     """
-    if raw is None:
+    value = _load(raw, serialization)
+    return None if value is _UNDECODABLE else _pretty(value)
+
+
+@dataclass(frozen=True)
+class ErrorSummary:
+    type: str | None
+    message: str | None
+
+
+def summarize_dbos_error(raw: str | None, serialization: str | None) -> ErrorSummary:
+    """Exception type and message of an error payload, for one-line display.
+
+    Both are None when the payload is missing or can't be decoded."""
+    decoded = decode_dbos_value(raw, serialization)
+    if decoded is None:
+        return ErrorSummary(None, None)
+    return _summarize_error(json.loads(decoded))
+
+
+def _summarize_error(value: Any) -> ErrorSummary:
+    # The TypeScript SDK wraps values in a superjson envelope.
+    if isinstance(value, dict) and "json" in value and set(value) <= {"json", "meta"}:
+        value = value["json"]
+    if not isinstance(value, dict):
+        return ErrorSummary(None, None if value is None else _one_line(value))
+
+    name = value.get("type") or value.get("name")
+    if not isinstance(name, str):
+        name = str(value.get("__class__", "")).rpartition(".")[2] or None
+    if isinstance(value.get("message"), str):
+        return ErrorSummary(name, _one_line(value["message"]))
+
+    # Exceptions outside the safe list decode to their constructor arguments.
+    match name, value.get("__args__"):
+        case "DBOSMaxStepRetriesExceeded", [step, _, [*_, last]]:
+            cause = _summarize_error(last)
+            return ErrorSummary(cause.type or name, f"{step}: {cause.message}")
+        case "DBOSStepTimeoutError", [step, seconds]:
+            return ErrorSummary(name, f"{step} timed out after {seconds}s")
+        case _, [*args] if args:
+            scalars = [a for a in args if isinstance(a, str | int | float)]
+            return ErrorSummary(name, _one_line(", ".join(map(str, scalars))) or None)
+    return ErrorSummary(name, None)
+
+
+def _one_line(value: Any) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return " ".join(text.split())[:300]
+
+
+def decode_workflow_input(raw: str | None, serialization: str | None) -> str | None:
+    """Decode a workflow's arguments, as pretty-printed JSON.
+
+    DBOS stores `{"args", "kwargs"}` (or `positionalArgs` / `namedArgs` in
+    portable JSON). Most calls use only one of the two, so the empty one is
+    dropped and the other stands on its own."""
+    value = _load(raw, serialization)
+    if value is _UNDECODABLE:
         return None
-    tag = (serialization or "").lower()
-    if "json" in tag:
-        return _try_json(raw)
-    if "pickle" in tag or tag == "":
-        return _try_safe_pickle(raw)
+    arguments = _split_arguments(value)
+    if arguments is None:
+        return _pretty(value)
+    args, kwargs = arguments
+    if not kwargs:
+        return _pretty(args)
+    return _pretty(kwargs if not args else {"args": args, "kwargs": kwargs})
+
+
+def _split_arguments(value: Any) -> tuple[list[Any], dict[str, Any]] | None:
+    """Positional and keyword arguments of a decoded input. None when it isn't in
+    one of the shapes DBOS writes."""
+    if isinstance(value, dict):
+        for args_key, kwargs_key in (("args", "kwargs"), ("positionalArgs", "namedArgs")):
+            if set(value) == {args_key, kwargs_key}:
+                return list(value[args_key] or []), dict(value[kwargs_key] or {})
+        # The TypeScript SDK: superjson around the argument list.
+        if "json" in value and set(value) <= {"json", "meta"}:
+            value = value["json"]
+    if isinstance(value, list):
+        return value, {}
     return None
+
+
+def call_label(raw: str | None, serialization: str | None) -> str | None:
+    """A workflow's arguments on one line, the way a call would be written:
+    `"ord-70418", items=2`. None when they can't be decoded."""
+    arguments = _split_arguments(_load(raw, serialization))
+    if arguments is None:
+        return None
+    args, kwargs = arguments
+    return _clip(
+        ", ".join([_literal(a) for a in args] + [f"{k}={_literal(v)}" for k, v in kwargs.items()])
+    )
+
+
+def value_label(raw: str | None, serialization: str | None) -> str | None:
+    """A decoded value on one line. The fields of an object stand without their
+    braces: `fulfilled: true, amount: 39.98`. None when it can't be decoded, or
+    is null."""
+    value = _load(raw, serialization)
+    if isinstance(value, dict) and set(value) <= {"json", "meta"} and "json" in value:
+        value = value["json"]
+    if value is _UNDECODABLE or value is None:
+        return None
+    value = _plain(value)
+    if isinstance(value, dict):
+        fields = (f"{k}: {_literal(v)}" for k, v in value.items() if k != "__class__")
+        return _clip(", ".join(fields))
+    return _clip(value if isinstance(value, str) else _literal(value))
+
+
+def _plain(value: Any) -> Any:
+    """`value` as JSON would carry it: opaque objects and dates become dicts and
+    strings."""
+    try:
+        return json.loads(json.dumps(value, default=_json_default))
+    except (TypeError, ValueError):
+        return repr(value)
+
+
+def _literal(value: Any) -> str:
+    value = _plain(value)
+    if isinstance(value, dict):
+        fields = {k: v for k, v in value.items() if k != "__class__"}
+        return "{" + ", ".join(f"{k}: {_literal(v)}" for k, v in fields.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_literal(v) for v in value) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+# Long enough for a wide table cell. The whole value has an endpoint of its own.
+_LABEL_LIMIT = 200
+
+
+def _clip(text: str) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= _LABEL_LIMIT else text[: _LABEL_LIMIT - 1] + "…"

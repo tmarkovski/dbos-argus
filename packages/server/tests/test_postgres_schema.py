@@ -13,7 +13,7 @@ import inspect
 import re
 
 import pytest
-from dbos_argus.db import postgres
+from dbos_argus.db import common, postgres
 from dbos_argus.db.postgres import PostgresArgusDB, _build_workflow_sql
 from dbos_argus.db.rows import WorkflowFilters
 from dbos_argus.settings import Settings
@@ -23,6 +23,7 @@ _URL = "postgresql+asyncpg://u:p@localhost:5432/db"
 # A table reference that isn't qualified with the custom schema below.
 _DBOS_TABLES = (
     "workflow_status",
+    "workflow_input",
     "workflow_output",
     "operation_outputs",
     "workflow_events",
@@ -30,6 +31,8 @@ _DBOS_TABLES = (
     "workflow_schedules",
     "notifications",
     "queues",
+    "streams",
+    "application_versions",
     "dbos_migrations",
 )
 _UNQUALIFIED = re.compile(
@@ -49,7 +52,7 @@ def test_every_sql_template_is_rendered_by_the_adapter() -> None:
     # A new `_FOO_SQL` template that `__init__` forgets to render would be
     # executed with a literal `{schema}` in it.
     templates = {n for n, v in vars(postgres).items() if n.endswith("_SQL") and isinstance(v, str)}
-    templates -= {"ACTIVE_STATUSES_SQL", "ERROR_STATUSES_SQL"}
+    templates = {n for n in templates if not n.endswith("_STATUSES_SQL")}
     rendered = set(_rendered_sql(_adapter()))
     assert {t.lower() for t in templates} == rendered
 
@@ -83,3 +86,11 @@ def test_adapter_source_has_no_hardcoded_dbos_prefix() -> None:
         line.strip() for line in source.splitlines() if re.search(r"\b(?:FROM|JOIN)\s+dbos\.", line)
     ]
     assert offenders == []
+
+
+def test_shared_reads_take_the_table_prefix() -> None:
+    # `common.py` runs on both dialects, so its tables are qualified by the `{p}`
+    # its caller passes in. A bare name would work on SQLite and fail here.
+    bare = re.compile(r"\b(?:FROM|JOIN)\s+(?!\{p\})(" + "|".join(_DBOS_TABLES) + r")\b")
+    assert bare.findall(inspect.getsource(common)) == []
+    assert _adapter()._prefix == '"custom_schema".'

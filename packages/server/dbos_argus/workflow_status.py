@@ -33,6 +33,10 @@ WorkflowStatus = Literal[
 # workflow's result as SUSPENDED instead of holding a thread).
 ACTIVE_STATUSES: tuple[WorkflowStatus, ...] = ("PENDING", "ENQUEUED", "DELAYED", "SUSPENDED")
 
+# The active statuses of a workflow a worker has started, as opposed to one still
+# waiting in a queue.
+EXECUTING_STATUSES: tuple[WorkflowStatus, ...] = ("PENDING", "SUSPENDED")
+
 # Statuses that mean "execution finished" — success or any failure mode.
 TERMINAL_STATUSES: tuple[WorkflowStatus, ...] = (
     "SUCCESS",
@@ -53,5 +57,6 @@ def _sql_in(values: tuple[str, ...]) -> str:
 # Pre-rendered IN-lists for embedding into SQL strings. (Values are static
 # enum literals, so f-string composition is safe — not user input.)
 ACTIVE_STATUSES_SQL = _sql_in(ACTIVE_STATUSES)
+EXECUTING_STATUSES_SQL = _sql_in(EXECUTING_STATUSES)
 TERMINAL_STATUSES_SQL = _sql_in(TERMINAL_STATUSES)
 ERROR_STATUSES_SQL = _sql_in(ERROR_STATUSES)
