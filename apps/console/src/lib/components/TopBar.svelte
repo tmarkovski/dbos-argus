@@ -6,7 +6,8 @@
   import type { RunList } from "$lib/api";
   import { getConnectionIndicatorState } from "$lib/connection-diagnostics";
   import { connectionState } from "$lib/connection-state.svelte";
-  import { runHref, runsHref } from "$lib/links";
+  import { overviewHref, runHref, runsHref } from "$lib/links";
+  import { overviewRange } from "$lib/overview-range.svelte";
   import EyeLogo from "./EyeLogo.svelte";
   import GithubLink from "./GithubLink.svelte";
   import Glyph from "./Glyph.svelte";
@@ -14,12 +15,13 @@
 
   let { pathname }: { pathname: string } = $props();
 
-  const NAV = [
-    { href: "#/", label: "Overview", on: (p: string) => p === "/" || p.startsWith("/now") },
+  const home = $derived(overviewHref(overviewRange.current));
+  const NAV = $derived([
+    { href: home, label: "Overview", on: (p: string) => p === "/" || p.startsWith("/now") },
     { href: "#/runs/", label: "Runs", on: (p: string) => p.startsWith("/runs") },
     { href: "#/workflows/", label: "Workflows", on: (p: string) => p.startsWith("/workflows") },
     { href: "#/queues/", label: "Queues", more: " and schedules", on: (p: string) => p.startsWith("/queues") },
-  ];
+  ]);
 
   let query = $state("");
   let searching = $state(false);
@@ -73,7 +75,7 @@
   class="border-line bg-panel flex flex-wrap items-center gap-x-5 border-b px-5 sm:px-8"
 >
   <a
-    href="#/"
+    href={home}
     class="flex h-14 items-center gap-2.5 text-[15px] font-semibold hover:no-underline"
   >
     <EyeLogo />Argus
@@ -83,7 +85,7 @@
     aria-label="Main"
     class="-mx-3 flex min-w-0 overflow-x-auto max-md:order-1 max-md:w-[calc(100%+24px)] md:mx-0"
   >
-    {#each NAV as item (item.href)}
+    {#each NAV as item (item.label)}
       {@const on = item.on(pathname)}
       <a
         href={item.href}

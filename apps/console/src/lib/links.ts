@@ -1,5 +1,5 @@
 /** Where things live. The console uses hash routes, so every link starts with #. */
-import type { Range } from "./api";
+import { RANGES, type Range } from "./api";
 
 export type RunFilters = {
   q?: string | null;
@@ -20,11 +20,12 @@ function withParams(path: string, params: Record<string, string | null | undefin
 const DEFAULT_RANGE: Range = "24h";
 const unlessDefault = (range: Range | null | undefined) => (range === DEFAULT_RANGE ? null : range);
 
-export function parseRange(value: string | null): Range {
-  return value === "1h" || value === "7d" || value === "30d" ? value : DEFAULT_RANGE;
+export function parseRange(value: string | null, otherwise: Range = DEFAULT_RANGE): Range {
+  return RANGES.find((range) => range === value) ?? otherwise;
 }
 
-export const overviewHref = (range?: Range) => withParams("#/", { range: unlessDefault(range) });
+/** Always names the range: without one, the overview opens on the last one picked. */
+export const overviewHref = (range: Range) => withParams("#/", { range });
 export const nowHref = "#/now/";
 export const runsHref = (filters: RunFilters = {}) =>
   withParams("#/runs/", { ...filters, range: unlessDefault(filters.range) });

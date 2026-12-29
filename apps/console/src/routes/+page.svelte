@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import type { Activity, Live, Overview } from "$lib/api";
   import { attention, calm, type Attention } from "$lib/attention";
@@ -17,13 +18,21 @@
   import Stat from "$lib/components/Stat.svelte";
   import WorkflowTable from "$lib/components/WorkflowTable.svelte";
   import { count, InWords } from "$lib/format";
-  import { nowHref, overviewHref, parseRange, queuesHref, runsHref } from "$lib/links";
+  import { nowHref, overviewHref, parseRange, queuesHref, runsHref, workflowsHref } from "$lib/links";
   import { figures, IN_RANGE } from "$lib/overview";
+  import { overviewRange } from "$lib/overview-range.svelte";
   import { useChannel } from "$lib/realtime";
   import { routeUrl } from "$lib/route-url";
   import { upcoming } from "$lib/upcoming";
 
-  const range = $derived(parseRange(routeUrl(page.url).searchParams.get("range")));
+  const asked = $derived(routeUrl(page.url).searchParams.get("range"));
+  const range = $derived(parseRange(asked, overviewRange.current));
+  // The address always ends up naming the range, so that the back button undoes
+  // a choice instead of landing on the remembered one.
+  $effect(() => {
+    if (asked === range) overviewRange.current = range;
+    else void goto(overviewHref(range), { replaceState: true, noScroll: true, keepFocus: true });
+  });
   const overviewChannel = useChannel<Overview>("overview", () => ({ range }));
   const liveChannel = useChannel<Live>("live");
   const activityChannel = useChannel<Activity>("activity", () => ({ range: "24h" }));
@@ -139,7 +148,7 @@
       <div class="min-w-0 flex-[999_1_720px]">
         <Section title="Workflows">
           {#snippet aside()}
-            <a href="#/workflows/" class="quiet-link text-ink-2 text-[13px]">
+            <a href={workflowsHref(overview.range)} class="quiet-link text-ink-2 text-[13px]">
               {overview.names.length > WORKFLOWS
                 ? `${WORKFLOWS} of ${overview.names.length}, most runs first`
                 : "All workflows"}

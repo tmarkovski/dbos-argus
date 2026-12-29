@@ -6,9 +6,13 @@ const parse = (href: string) => routeUrl(new URL(href, "http://localhost/argus/"
 
 describe("links", () => {
   it("leaves out what is the default", () => {
-    expect(overviewHref("24h")).toBe("#/");
-    expect(overviewHref("7d")).toBe("#/?range=7d");
     expect(runsHref({ name: null, range: "24h" })).toBe("#/runs/");
+    expect(runsHref({ name: null, range: "1h" })).toBe("#/runs/?range=1h");
+  });
+
+  it("always names the range of the overview, which has no fixed default", () => {
+    expect(overviewHref("1h")).toBe("#/?range=1h");
+    expect(overviewHref("24h")).toBe("#/?range=24h");
   });
 
   it("survives names and IDs with characters that mean something in a URL", () => {
@@ -34,9 +38,11 @@ describe("links", () => {
     expect(parse(queuesHref({ schedule: "every 5" })).searchParams.get("schedule")).toBe("every 5");
   });
 
-  it("falls back to a day for a range it doesn't know", () => {
+  it("falls back to a day, or to what it is told, for a range it doesn't know", () => {
     expect(parseRange("7d")).toBe("7d");
     expect(parseRange("2w")).toBe("24h");
     expect(parseRange(null)).toBe("24h");
+    expect(parseRange(null, "1h")).toBe("1h");
+    expect(parseRange("24h", "1h")).toBe("24h");
   });
 });
