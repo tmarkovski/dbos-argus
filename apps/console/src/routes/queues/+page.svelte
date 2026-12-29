@@ -20,7 +20,7 @@
   const search = $derived(routeUrl(page.url).searchParams);
   const range = $derived(parseRange(search.get("range")));
 
-  const liveChannel = useChannel<Live>("live", () => ({}));
+  const liveChannel = useChannel<Live>("live");
   const activityChannel = useChannel<Activity>("activity", () => ({ range }));
   const live = $derived(liveChannel.data);
   const activity = $derived(activityChannel.data);

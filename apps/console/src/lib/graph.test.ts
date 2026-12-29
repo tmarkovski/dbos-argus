@@ -105,7 +105,7 @@ describe("cards", () => {
     ]);
     const long = { a: { at: [0, 0, 100], steps } satisfies Sketch };
     const lines = (opened = {}) => run(graph(long, {}, opened).cards, "a").lines;
-    expect(lines().map((l) => (l.kind === "more" ? l.count : l.item.name))).toEqual([
+    expect(lines().map((l) => (l.kind === "more" ? l.steps : l.item.name))).toEqual([
       "step-0",
       "step-1",
       "step-2",
@@ -119,6 +119,37 @@ describe("cards", () => {
       "step-99",
     ]);
     expect(lines({ a: 100 })).toHaveLength(100);
+  });
+
+  it("leave out some of the steps that started runs only when there are a great many", () => {
+    /** Every other step starts a run, and one of those failed. */
+    const alternating = (count: number): Record<string, Sketch> => ({
+      a: {
+        at: [0, 0, 100],
+        steps: Array.from({ length: count }, (_, i) =>
+          i % 2 === 0 ? ["note", i, i + 1] : ["c", i, i, starts(`c-${i}`)],
+        ),
+      },
+      ...Object.fromEntries(
+        Array.from({ length: count / 2 }, (_, i): [string, Sketch] => [
+          `c-${2 * i + 1}`,
+          { name: "c", parent: "a", at: [0, 0, 5], status: 2 * i + 1 === 51 ? "ERROR" : "SUCCESS" },
+        ]),
+      ),
+    });
+    const all = graph(alternating(30));
+    expect(run(all.cards, "a").lines.map((l) => l.kind)).not.toContain("more");
+    expect(all.cards).toHaveLength(16);
+
+    const some = graph(alternating(200));
+    expect(some.cards).toHaveLength(21);
+    expect(some.cards.map((c) => c.id)).toContain("c-51");
+    // 19 from either end and the one that failed, with the steps between them.
+    expect(run(some.cards, "a").lines.flatMap((l) => (l.kind === "more" ? [[l.steps, l.runs]] : []))).toEqual([
+      [17, 16],
+      [65, 64],
+    ]);
+    expect(graph(alternating(200), {}, { a: 50 }).cards).toHaveLength(71);
   });
 
   it("stand for the rest when a run started a great many", () => {

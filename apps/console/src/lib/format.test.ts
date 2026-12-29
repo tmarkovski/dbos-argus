@@ -10,6 +10,7 @@ import {
   plural,
   shortId,
   shortVersion,
+  soFar,
   when,
   whenInText,
 } from "./format.js";
@@ -27,6 +28,9 @@ describe("duration", () => {
     [90_000, "1 min 30 s"],
     [120_000, "2 min"],
     [599_600, "10 min"],
+    [1_199_000, "20 min"],
+    [3_569_000, "59 min"],
+    [3_571_000, "1 h"],
     [3_599_800, "1 h"],
     [5.4 * 3_600_000, "5 h 24 min"],
     [9.999 * 3_600_000, "10 h"],
@@ -43,6 +47,12 @@ describe("duration", () => {
     expect(elapsed(125_000)).toBe("2 min");
     expect(elapsed(3_599_000)).toBe("59 min");
     expect(elapsed(3_600_000)).toBe("1 h");
+  });
+
+  it("doesn't run ahead of the clock", () => {
+    expect(soFar(125_900)).toBe("2 min 5 s");
+    expect(soFar(1_199_000)).toBe("19 min");
+    expect(soFar(3_599_000)).toBe("59 min");
   });
 });
 

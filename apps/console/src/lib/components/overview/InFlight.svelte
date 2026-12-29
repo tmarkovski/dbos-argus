@@ -52,7 +52,7 @@
               </span>
               <span class="font-medium tabular-nums">{going}</span>
             </span>
-            <span class="text-ink-2 block text-[13px]/[19px]">{text}</span>
+            <span class="text-ink-2 block text-[13px]/[19px] text-pretty">{text}</span>
           </span>
         </a>
       </li>

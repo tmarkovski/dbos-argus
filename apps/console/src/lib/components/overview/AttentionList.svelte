@@ -27,7 +27,7 @@
   </span>
   <span class="min-w-0 flex-1">
     <span class="block font-semibold wrap-anywhere">{item.title}</span>
-    <span class="text-ink-2 block text-[13px]/[19px] wrap-anywhere">{item.detail}</span>
+    <span class="text-ink-2 block text-[13px]/[19px] text-pretty wrap-anywhere">{item.detail}</span>
   </span>
   {#if item.trend}
     <span class="pt-0.5"><TrendBars values={item.trend} width={72} height={20} kind="failed" /></span>

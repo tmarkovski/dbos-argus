@@ -128,8 +128,10 @@
       )?.id;
       const card = cards.get(id ?? root.id);
       const { x, y } = at.get(id ?? root.id) ?? { x: 0, y: 0 };
-      const middle = { x: x + (card?.width ?? 0) / 2, y: y + (card?.full ?? 0) / 2 };
-      flow?.setViewport(around(middle.x, middle.y, touch || fits < 0.8 ? 1 : fits));
+      const size = touch || fits < 0.8 ? 1 : fits;
+      // Of a card that is too tall, the head.
+      const half = Math.min((card?.full ?? 0) / 2, tallest / 2 / size - 24);
+      flow?.setViewport(around(x + (card?.width ?? 0) / 2, y + half, size));
       if (touch) scroller?.scrollTo({ left: 0 });
     });
   });

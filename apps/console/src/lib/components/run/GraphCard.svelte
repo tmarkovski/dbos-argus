@@ -2,7 +2,7 @@
   // One run, or several of a kind that were started together.
   import type { NodeProps } from "@xyflow/svelte";
   import { ranFor, type Run } from "$lib/family";
-  import { count, duration, soFar, when } from "$lib/format";
+  import { count, duration, plural, soFar, when } from "$lib/format";
   import {
     GROUP_HEAD,
     GROUP_ROW,
@@ -43,6 +43,11 @@
     if (ms === null) return "queued";
     return run.live ? soFar(ms) : duration(ms);
   };
+  /** `46 more steps`, `88 more runs`, `50 more steps, 30 runs`. */
+  const leftOut = ({ steps, runs }: { steps: number; runs: number }) =>
+    steps === 0
+      ? plural(runs, "more run")
+      : plural(steps, "more step") + (runs > 0 ? `, ${plural(runs, "run")}` : "");
   const shell = "bg-panel absolute inset-x-0 top-0 rounded-[10px] text-left";
   const ring = (on: boolean) =>
     on ? "shadow-[0_0_0_2px_var(--brand)]" : "shadow-[0_0_0_1px_var(--line-2)]";
@@ -74,7 +79,7 @@
           type="button"
           onclick={() => graph.open(run.id)}
           class="text-ink-3 hover:text-ink block w-full px-3.5 text-left text-xs"
-          style:height="{c.lineHeight}px">{count(line.count)} more steps</button
+          style:height="{c.lineHeight}px">{leftOut(line)}</button
         >
       {:else}
         {@const { item } = line}

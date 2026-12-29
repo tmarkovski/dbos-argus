@@ -12,12 +12,13 @@ export function duration(ms: number | null | undefined): string {
   if (s < 0.9995) return `${Math.round(s * 1000)} ms`;
   if (s < 9.95) return `${s.toFixed(1)} s`;
   if (s < 90) return `${Math.round(s)} s`;
-  if (s < 3600 - 0.5) {
+  if (s < 600 - 0.5) {
     const whole = Math.round(s);
     const [minutes, seconds] = [Math.floor(whole / 60), whole % 60];
-    return seconds === 0 || minutes >= 10 ? `${minutes} min` : `${minutes} min ${seconds} s`;
+    return seconds === 0 ? `${minutes} min` : `${minutes} min ${seconds} s`;
   }
   const inMinutes = Math.round(s / 60);
+  if (inMinutes < 60) return `${inMinutes} min`;
   const [hours, minutes] = [Math.floor(inMinutes / 60), inMinutes % 60];
   if (hours < 10) return minutes === 0 ? `${hours} h` : `${hours} h ${minutes} min`;
   if (hours < 72) return `${hours} h`;
@@ -33,7 +34,8 @@ export function elapsed(ms: number): string {
 
 /** The same to the second, for where the seconds matter. */
 export function soFar(ms: number): string {
-  return duration(ms < HOUR ? Math.floor(ms / SECOND) * SECOND : ms);
+  const unit = ms < 10 * MINUTE ? SECOND : MINUTE;
+  return duration(ms < HOUR ? Math.floor(ms / unit) * unit : ms);
 }
 
 export function count(n: number): string {

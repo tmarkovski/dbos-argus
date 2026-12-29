@@ -15,8 +15,8 @@ import { inLine } from "./values";
 
 export type Line =
   | { kind: "step"; key: string; item: StepItem }
-  /** Steps left out to keep the card short. */
-  | { kind: "more"; key: string; count: number };
+  /** What was left out to keep the card short: steps, and runs that steps started. */
+  | { kind: "more"; key: string; steps: number; runs: number };
 
 export type GroupRow = { run: Run; note: string | null; height: number };
 
@@ -71,6 +71,8 @@ const linesOf = (text: string, width: number, most: number) =>
   Math.min(most, Math.max(1, Math.ceil((text.length * CHARACTER) / width)));
 
 const MOST_LINES = 10;
+/** Lines that matter more than others, for each of them can lead to further cards. */
+const MOST_STARTS = 20;
 const MOST_ROWS = 12;
 const MOST_CARDS = 12;
 /** How many more each press shows. */
@@ -147,7 +149,7 @@ function runCard(
   const first = run === root;
   const width = first ? WIDTH.first : WIDTH.run;
   const inner = width - 28;
-  const lines = shorten(stepItems(run, now), MOST_LINES + additional);
+  const lines = shorten(stepItems(run, now), additional);
   const lineHeight = first ? 28 : 26;
 
   const error = run.failed ? whyFailed(run) : null;
@@ -229,24 +231,32 @@ function pick(runs: Run[], most: number, now: number): Run[] {
   return runs.filter((r) => chosen.has(r));
 }
 
-/** Leaves out steps from the middle, but none that failed, is going on or started a run. */
-function shorten(items: StepItem[], most: number): Line[] {
+/** Leaves out steps from the middle. Those that failed, are going on or started runs come
+ * before the others, and only go when there are a great many of them. */
+function shorten(items: StepItem[], additional: number): Line[] {
   const all = items.map((item): Line => ({ kind: "step", key: item.key, item }));
-  if (items.length <= most) return all;
-  const matters = (i: number) => items[i].failed || items[i].live || items[i].children.length > 0;
-  const keep = new Set(items.keys().filter(matters));
-  // The rest of the room goes to where it began and where it got to.
-  for (let i = 0; keep.size < most - 1 && i < items.length; i++) {
-    keep.add(i % 2 === 0 ? i / 2 : items.length - 1 - (i - 1) / 2);
+  if (items.length <= MOST_LINES + additional) return all;
+  const rank = ({ failed, live, children }: StepItem) =>
+    failed ? 0 : live ? 1 : children.length > 0 ? 2 : 3;
+  // Where it began and where it got to say more than what lies between.
+  const outsideIn = items.map((_, i) => (i % 2 === 0 ? i / 2 : items.length - 1 - (i - 1) / 2));
+  const keep = new Set<number>();
+  for (const i of outsideIn.sort((a, b) => rank(items[a]) - rank(items[b]))) {
+    if (keep.size >= (rank(items[i]) < 3 ? MOST_STARTS : MOST_LINES - 1) + additional) break;
+    keep.add(i);
   }
+  const kept = (i: number) => keep.has(i) || i < 0 || i === items.length;
   const out: Line[] = [];
-  items.forEach((_, i) => {
-    if (keep.has(i)) out.push(all[i]);
-    else {
-      const last = out.at(-1);
-      if (last?.kind === "more") last.count++;
-      else out.push({ kind: "more", key: `more ${i}`, count: 1 });
+  items.forEach(({ children }, i) => {
+    // To say that one is missing takes as much room as that one.
+    if (kept(i) || (kept(i - 1) && kept(i + 1))) {
+      out.push(all[i]);
+      return;
     }
+    let last = out.at(-1);
+    if (last?.kind !== "more") out.push((last = { kind: "more", key: `more ${i}`, steps: 0, runs: 0 }));
+    if (children.length > 0) last.runs += children.length;
+    else last.steps++;
   });
   return out;
 }

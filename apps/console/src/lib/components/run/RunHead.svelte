@@ -17,6 +17,10 @@
 </script>
 
 {#snippet slash()}<span aria-hidden="true">/</span>{/snippet}
+<!-- A long name breaks after an underscore rather than anywhere. -->
+{#snippet breakable(text: string)}
+  {#each text.match(/[^_]*_|[^_]+/g) ?? [] as part, i (i)}{part}<wbr />{/each}
+{/snippet}
 
 <div class="flex flex-wrap items-start justify-between gap-x-16 gap-y-6">
   <div class="max-w-[640px] min-w-0 flex-[1_1_480px] max-sm:basis-full">
@@ -60,7 +64,8 @@
             title={fact.title}
             class="mt-0.5 font-medium wrap-anywhere tabular-nums {fact.code ? 'code text-[13px]/5' : ''}"
           >
-            {#if fact.href}<a href={fact.href} class="quiet-link">{fact.value}</a>{:else}{fact.value}{/if}
+            {#if fact.href}<a href={fact.href} class="quiet-link">{@render breakable(fact.value)}</a
+              >{:else}{@render breakable(fact.value)}{/if}
           </dd>
         </div>
       {/each}
