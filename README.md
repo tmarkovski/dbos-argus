@@ -6,9 +6,15 @@
 
 Argus is a web dashboard for visualizing the durable workflows your [DBOS Transact](https://github.com/dbos-inc/dbos-transact-py) apps are already running. It points at the database your DBOS app uses (Postgres or SQLite), opens a read-only connection, and renders the workflow state DBOS already stores there. No agents, no app-side wiring, no schema of its own, no write path.
 
-![The overview: what needs a look, and every run of the last 24 hours](docs/images/dashboard.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.png">
+  <img alt="The overview: what needs a look, and every run of the last 24 hours" src="docs/images/dashboard.png">
+</picture>
 
-![One run on a timeline, with everything it started](docs/images/workflow-detail.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workflow-detail-dark.png">
+  <img alt="One run on a timeline, with everything it started" src="docs/images/workflow-detail.png">
+</picture>
 
 > **Status:** Pre-alpha. Everything will change. Not production-ready. Argus is built for development and quick inspection of a running DBOS database.
 
@@ -178,7 +184,10 @@ Argus is not affiliated with, endorsed by, or sponsored by DBOS Inc.
 - Searches runs by ID, argument, user, result, error, or message, and narrows them by workflow, queue, version, and time range
 - Light and dark mode (because of course)
 
-![Queues and schedules on one time axis](docs/images/queues.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/queues-dark.png">
+  <img alt="Queues and schedules on one time axis" src="docs/images/queues.png">
+</picture>
 
 It only says what DBOS records. DBOS doesn't keep track of which workers listen to a queue, for example, or why a schedule didn't run, so Argus doesn't guess at either.
 
