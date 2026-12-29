@@ -49,6 +49,7 @@ import {
 import { doing, known } from "./runs";
 import type { ScheduleLine } from "./schedule-story";
 import { timesMissed, timesRan } from "./schedules";
+import { lastStartOn } from "./versions";
 import type { Words } from "./words";
 
 /** DBOS's own, for schedules without a queue, forks and runs it starts again. */
@@ -300,20 +301,41 @@ function waitNote(line: QueueLine, backlog: QueueWait, live: Live, now: number):
   const [lane] = backlog.lanes;
   switch (reason.kind) {
     case "version": {
-      const version = shortVersion(reason.version);
+      const [version, current] = [shortVersion(reason.version), shortVersion(reason.current)];
       const passed = passedBy(line, backlog);
+      const start = `Start a ${version} worker${reason.onQueue ? " for this queue" : ""}.`;
+      if (reason.unversioned) {
+        return {
+          tone: "warn",
+          title: "Queued without a version",
+          text: [
+            `DBOS only hands ${n === 1 ? "it" : "them"} to a worker on the latest version, ${version}. ` +
+              (reason.onQueue
+                ? `The workers on this queue run ${current}.`
+                : `None has run that ${sinceWhen(reason.lastStart, now)}.`) +
+              passed,
+          ],
+          fix: {
+            text: `${start} Or, if ${current} is the one that should run, make it the latest.`,
+            code: `DBOS.set_latest_application_version("${reason.current}")`,
+          },
+        };
+      }
       return {
         tone: "warn",
         title: `Queued for ${version}`,
         text: [
-          `No worker has run that version ${sinceWhen(reason.lastStart, now)}, and DBOS only hands a run to a ` +
-            `worker on the same version.${passed}`,
+          (reason.onQueue
+            ? `The workers on this queue run ${current}`
+            : `No worker has run that version ${sinceWhen(reason.lastStart, now)}` +
+              (reason.isLatest ? `, though it is the latest` : "")) +
+            `, and DBOS only hands a run to a worker on the same version.${passed}`,
         ],
         fix: {
           text:
-            `Start a ${version} worker. Or fork ${n === 1 ? "it" : "them"} onto ${shortVersion(reason.latest)}, and ` +
+            `${start} Or fork ${n === 1 ? "it" : "them"} onto ${current}, and ` +
             `cancel ${n === 1 ? "this one so it" : `these ${inWords(n)} so they`} can’t run twice.`,
-          code: `DBOS.fork_workflow(id, 1, application_version="${reason.latest}")`,
+          code: `DBOS.fork_workflow(id, 1, application_version="${reason.current}")`,
         },
       };
     }
@@ -321,12 +343,17 @@ function waitNote(line: QueueLine, backlog: QueueWait, live: Live, now: number):
       const since = reason.lastStart === null ? null : now - reason.lastStart;
       const limited = line.slots.total !== null || line.slots.perWorker !== null;
       const last = reason.lastStart === null ? "" : ` The last run was taken ${atWhen(reason.lastStart, now)}.`;
+      const onIt = lane.version === null ? null : lastStartOn(live.versions, lane.version, null);
+      const ruledOut = [
+        limited ? "slots are free" : "",
+        onIt !== null && onIt > (reason.lastStart ?? 0) ? "the versions match" : "",
+      ].filter(Boolean);
+      const but = ruledOut.length > 0 ? `${capitalize(ruledOut.join(" and "))}. ` : "";
       return {
         tone: "warn",
         title: since === null ? "None started in the last day" : `None started in ${elapsed(since)}`,
         text: [
-          `${limited ? "Slots are free and the versions match" : "The versions match"}. DBOS doesn’t record which ` +
-            `workers listen to a queue, so check that one still does.${last}`,
+          `${but}DBOS doesn’t record which workers listen to a queue, so check that one still does.${last}`,
         ],
       };
     }

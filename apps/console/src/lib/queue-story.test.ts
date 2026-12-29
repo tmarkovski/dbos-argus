@@ -97,6 +97,24 @@ describe("a queue whose runs wait for a version", () => {
     expect(note.fix?.code).toBe('DBOS.fork_workflow(id, 1, application_version="1.45.0")');
   });
 
+  it("has another remedy for runs without one", () => {
+    const [note] = notesOf(
+      live({
+        queues: [queue({ waiting: 1, last_started_ms: NOW - MINUTE, started_on: [["1.44.1", NOW - MINUTE]] })],
+        versions: [version({ last_started_ms: null }), version({ version: "1.44.1", is_latest: false })],
+        waiting: [waiting({ version: null })],
+      }),
+    );
+    expect(note.title).toBe("Queued without a version");
+    expect(note.text).toBe(
+      "DBOS only hands it to a worker on the latest version, 1.45.0. None has run that in the last day.",
+    );
+    expect(note.fix).toEqual({
+      text: "Start a 1.45.0 worker. Or, if 1.44.1 is the one that should run, make it the latest.",
+      code: 'DBOS.set_latest_application_version("1.44.1")',
+    });
+  });
+
   it("counts the newer runs that have started since, if it knows of all", () => {
     const past = (taken: number) =>
       activity({

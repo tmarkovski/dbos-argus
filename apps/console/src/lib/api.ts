@@ -162,6 +162,8 @@ export type QueueState = {
   delayed: number;
   partitions: { key: string; waiting: number; running: number }[];
   last_started_ms: number | null;
+  /** when a run was last started on each version, latest first */
+  started_on: [version: string, ms: number][];
   usual_wait: Usual | null;
 };
 

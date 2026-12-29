@@ -1,6 +1,8 @@
 /** The overview's four figures, and what to compare each with. */
 import type { Live, Overview, Range, RunStats, VersionUse } from "./api";
-import { count, daysAgo, duration, list, shortVersion, when } from "./format";
+import { atWhen, count, DAY, daysAgo, duration, inWords, list, shortVersion, when } from "./format";
+import { inUse, isGone } from "./versions";
+import type { Words } from "./words";
 
 export const IN_RANGE: Record<Range, string> = {
   "1h": "the last hour",
@@ -82,18 +84,30 @@ export function deployedSince(ms: number, now: number): string {
 }
 
 /** What is running: the application, its version, and since when. */
-export function runningNow(
-  live: Live | null,
-  now: number,
-): { apps: string; version: VersionUse | null; since: string } | null {
+export function runningNow(live: Live | null, now: number): Words | null {
   const latest = live?.versions.filter((v) => v.is_latest) ?? [];
-  if (latest.length === 0) return null;
+  if (!live || latest.length === 0) return null;
   const apps = list(latest.flatMap((v) => v.application_name ?? []));
-  const [only] = latest;
-  if (latest.length > 1) return { apps, version: null, since: "" };
-  return {
-    apps,
-    version: { ...only, version: shortVersion(only.version) },
-    since: only.deployed_ms === null ? "" : `since ${when(only.deployed_ms, now)}`,
-  };
+  if (latest.length > 1) return [apps];
+  const [last] = latest;
+  const code = (v: VersionUse) => ({ code: shortVersion(v.version), title: v.version });
+  const since = (v: VersionUse) => (v.deployed_ms === null ? "" : ` since ${when(v.deployed_ms, now)}`);
+  const running = last.last_started_ms === null ? inUse(live.versions, last.application_name) : last;
+  if (running === null) {
+    // Nothing has started in the last day, so nobody may be there.
+    return [apps ? `${apps}, version ` : "Version ", code(last), since(last)];
+  }
+  const text: Words = [apps ? `${apps}, running ` : "Running ", code(running), since(running)];
+  const others = live.versions.filter((v) => v !== running && !isGone(v.last_started_ms, now));
+  if (others.length > 0) {
+    text.push(", and ", others.length === 1 ? code(others[0]) : `${inWords(others.length)} other versions`);
+  }
+  if (running === last || last.deployed_ms === null) return text;
+  const never = now - last.deployed_ms < DAY ? "yet" : "in the last day";
+  return [
+    ...text,
+    ". ",
+    code(last),
+    ` was deployed ${atWhen(last.deployed_ms, now)}, but no run has started on it ${never}`,
+  ];
 }

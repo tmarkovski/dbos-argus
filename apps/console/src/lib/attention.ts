@@ -29,9 +29,10 @@ import {
   when,
 } from "./format";
 import { queuesHref, runHref, runsHref } from "./links";
-import { lanes, type Lane, lastStartOn, sinceWhen } from "./queues";
+import { lanes, type Lane, sinceWhen, whyWaiting } from "./queues";
 import { doing, isFailed, known, waitEnds } from "./runs";
 import { othersRan, timesMissed } from "./schedules";
+import { lastStartOn, replacedBy } from "./versions";
 
 export type Attention = {
   id: string;
@@ -105,10 +106,14 @@ function stuckInQueue(group: Lane[], now: number): Attention {
       ...base,
       score: 100 + Math.min(9, Math.log10(n) * 3),
       title: `${what} ${n === 1 ? "is" : "are"} stuck`,
-      detail: `Queued for ${shortVersion(reason.version)}, and no worker has run that ${sinceWhen(reason.lastStart, now)}.`,
+      detail: `${whyWaiting(group[0], now)}.`,
       explanation:
-        `${n === 1 ? "It was" : "They were"} queued for version ${shortVersion(reason.version)}, and DBOS only ` +
-        `hands a run to a worker on the same version. ${oldest}`,
+        `${n === 1 ? "It was" : "They were"} queued ` +
+        (reason.unversioned
+          ? `without a version, and DBOS only hands ${n === 1 ? "it" : "those"} to a worker on the latest, ${shortVersion(reason.version)}. `
+          : `for version ${shortVersion(reason.version)}, and DBOS only hands a run to a worker on the same version. `) +
+        (reason.onQueue ? `The workers on ${queue} run ${shortVersion(reason.current)}. ` : "") +
+        oldest,
       action: {
         label: `Show ${theRuns(n)}`,
         href: runsHref({ name, queue, version, show: "unfinished" }),
@@ -251,18 +256,15 @@ function waitsPast(run: LiveRun): boolean {
 
 /** For a run on a version that isn't current any more. */
 function versionNote(run: LiveRun, live: Live, now: number): { short: string; long: string } | null {
-  const app = live.versions.find((v) => v.version === run.version)?.application_name ?? null;
-  const latest = live.versions.find((v) => v.is_latest && (app === null || v.application_name === app));
-  if (run.version === null || !latest || latest.version === run.version) return null;
-  const lastStart = lastStartOn(live.versions, run.version, app);
-  const silent = lastStart === null || now - lastStart > 10 * MINUTE;
+  const current = replacedBy(live.versions, run.version, now);
+  if (run.version === null || current === null) return null;
+  const version = shortVersion(run.version);
+  const lastStart = lastStartOn(live.versions, run.version, current.application_name);
   return {
-    short: `It started on ${shortVersion(run.version)}, and ${shortVersion(latest.version)} is current.`,
+    short: `It started on ${version}, and ${shortVersion(current.version)} is current.`,
     long:
-      `It started on version ${shortVersion(run.version)}` +
-      (silent
-        ? `, and only a worker on that version can resume it. None has started a run ${sinceWhen(lastStart, now)}.`
-        : `, and ${shortVersion(latest.version)} is current.`),
+      `It started on version ${version}, and only a worker on that version can resume it. ` +
+      `None has started a run ${sinceWhen(lastStart, now)}.`,
   };
 }
 

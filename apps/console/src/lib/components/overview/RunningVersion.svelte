@@ -6,15 +6,12 @@
 
   let { live }: { live: Live } = $props();
 
-  const running = $derived(runningNow(live, clock.now));
+  const running = $derived(runningNow(live, clock.now) ?? []);
 </script>
 
 <p class="text-ink-2 mb-3 min-h-5 text-[13px]">
-  {#if running?.version}
-    {running.apps ? `${running.apps}, running` : "Running"}
-    <span class="code">{running.version.version}</span>
-    {running.since}
-  {:else if running}
-    {running.apps}
-  {/if}
+  {#each running as word, i (i)}{#if typeof word === "string"}{word}{:else}<span
+        class="code"
+        title={word.title}>{word.code}</span
+      >{/if}{/each}
 </p>

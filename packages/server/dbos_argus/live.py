@@ -108,6 +108,8 @@ class QueueState(BaseModel):
     partitions: list[PartitionState]
     # In the last day.
     last_started_ms: int | None
+    # The same for each version its runs were started on, latest start first.
+    started_on: list[tuple[str, int]]
     usual_wait: Usual | None
 
 
@@ -265,6 +267,10 @@ def queue_states(
     out: list[QueueState] = []
     for name in sorted(names):
         own = [c for c in counts if c.queue_name == name]
+        started_on: dict[str, int] = {}
+        for s in starts:
+            if s.queue_name == name and s.version is not None:
+                started_on[s.version] = max(s.last_ms, started_on.get(s.version, 0))
 
         def total(rows: Sequence[QueueCountRow], status: str) -> int:
             return sum(c.count for c in rows if c.status == status)
@@ -287,6 +293,7 @@ def queue_states(
                 last_started_ms=max(
                     (s.last_ms for s in starts if s.queue_name == name), default=None
                 ),
+                started_on=sorted(started_on.items(), key=lambda kv: -kv[1]),
                 usual_wait=usual.queues.get(name),
             )
         )

@@ -20,7 +20,7 @@ describe("why runs wait", () => {
       waiting: [waiting({ ...OLD, count: 6, oldest_ms: NOW - 5 * HOUR })],
       versions: [version(), version({ version: "1.44.1", is_latest: false, last_started_ms: NOW - 5 * HOUR })],
     });
-    expect(lane.reason).toMatchObject({ kind: "version", version: "1.44.1", latest: "1.45.0" });
+    expect(lane.reason).toMatchObject({ kind: "version", version: "1.44.1", current: "1.45.0" });
     expect(lane.stuck).toBe(true);
     expect(waitingInShort(lane.count, lane)).toBe("6 waiting for a 1.44.1 worker");
     expect(whyWaiting(lane, NOW)).toBe("Queued for 1.44.1, and no worker has run that since 09:36");
@@ -33,6 +33,45 @@ describe("why runs wait", () => {
       versions: [version(), version({ version: "1.44.1", is_latest: false, last_started_ms: NOW - 10 * SECOND })],
     });
     expect(lane.reason.kind).toBe("idle");
+  });
+
+  it("knows that a run without a version needs a worker on the latest", () => {
+    // The latest was registered by a process that takes no runs.
+    const versions = [version({ last_started_ms: null }), version({ version: "1.44.1", is_latest: false })];
+    const queues = [queue({ last_started_ms: NOW - SECOND, started_on: [["1.44.1", NOW - SECOND]] })];
+    const lane = only({ queues, versions, waiting: [waiting({ version: null })] });
+    expect(lane).toMatchObject({ version: null, stuck: true });
+    expect(lane.reason).toMatchObject({ kind: "version", version: "1.45.0", current: "1.44.1", unversioned: true });
+    expect(whyWaiting(lane, NOW)).toBe(
+      "Queued without a version, and no worker has run the latest, 1.45.0, in the last day",
+    );
+    // As stuck as one that was queued for that version.
+    const same = only({ queues, versions, waiting: [waiting()] });
+    expect(whyWaiting(same, NOW)).toBe("Queued for 1.45.0, and no worker has run that in the last day");
+  });
+
+  it("doesn't blame the latest version while nothing runs at all", () => {
+    const versions = [version({ last_started_ms: NOW - 3 * HOUR })];
+    expect(only({ queues: [queue()], versions, waiting: [waiting({ version: null })] }).reason.kind).toBe("idle");
+  });
+
+  it("sees that the workers of a queue run another version than the rest", () => {
+    const versions = [version(), version({ version: "1.44.1", is_latest: false, last_started_ms: NOW - MINUTE })];
+    const on = (started_on: [string, number][]) => [queue({ last_started_ms: NOW - MINUTE, started_on })];
+    const queues = on([["1.44.1", NOW - MINUTE], ["1.45.0", NOW - 3 * HOUR]]);
+    const lane = only({ queues, versions, waiting: [waiting()] });
+    expect(lane.reason).toMatchObject({ kind: "version", onQueue: true, lastStart: NOW - 3 * HOUR });
+    expect(whyWaiting(lane, NOW)).toBe("Queued for 1.45.0, but the workers on billing run 1.44.1");
+    expect(whyWaiting(only({ queues, versions, waiting: [waiting({ version: null })] }), NOW)).toBe(
+      "Queued without a version, but the workers on billing run 1.44.1, not the latest",
+    );
+    // Both versions take runs from it.
+    const shared = on([["1.44.1", NOW - MINUTE], ["1.45.0", NOW - 2 * MINUTE]]);
+    expect(only({ queues: shared, versions, waiting: [waiting()] }).reason.kind).toBe("soon");
+    // What another application started on a queue of the same name.
+    const others = [version(), version({ version: "7", application_name: "billing", last_started_ms: NOW })];
+    const theirs = on([["7", NOW]]);
+    expect(only({ queues: theirs, versions: others, waiting: [waiting()] }).reason.kind).toBe("soon");
   });
 
   it("nor one whose runs hold the slots", () => {

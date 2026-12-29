@@ -16,6 +16,7 @@ from dbos_argus.db.rows import (
     StepRow,
     VersionStatsRow,
 )
+from dbos_argus.db.run_reads import StartRow
 from dbos_argus.db.run_stats import CELL_MAX_MS, CELL_ROWS, cell_row, percentile, sample_every
 from dbos_argus.decoding import (
     ErrorSummary,
@@ -24,10 +25,11 @@ from dbos_argus.decoding import (
     summarize_dbos_error,
     value_label,
 )
-from dbos_argus.live import latest_version
+from dbos_argus.live import latest_version, queue_states
 from dbos_argus.overview import error_signature, group_failures, merge_versions
 from dbos_argus.phases import current_wait
 from dbos_argus.realtime.channels.overview import OverviewChannel
+from dbos_argus.usual import UsualTimes
 
 T0 = 1_750_000_000_000
 QUERY = OverviewQuery(T0, T0 + 12_000, 1000, slices=12, max_names=5, max_points=5, max_failures=5)
@@ -224,6 +226,22 @@ def test_merge_versions_matches_rows_without_an_application() -> None:
     registered = [ApplicationVersionRow("1.0", "shop", T0)]
     [version] = merge_versions(registered, [VersionStatsRow("1.0", None, 5, 1, 0)], T0)
     assert (version.started, version.failed, version.is_latest) == (5, 1, True)
+
+
+# --- queues ---------------------------------------------------------------------
+
+
+def test_a_queue_says_on_which_versions_its_runs_were_started() -> None:
+    starts = [
+        StartRow("q", "1.0", "shop", 3, T0 + 5),
+        StartRow("q", "1.1", "shop", 1, T0 + 9),
+        StartRow("q", "1.0", None, 1, T0 + 7),
+        StartRow("q", None, "shop", 1, T0 + 20),
+        StartRow("other", "2.0", "shop", 1, T0 + 30),
+    ]
+    [other, q] = queue_states([], [], starts, UsualTimes())
+    assert (q.last_started_ms, q.started_on) == (T0 + 20, [("1.1", T0 + 9), ("1.0", T0 + 7)])
+    assert other.started_on == [("2.0", T0 + 30)]
 
 
 # --- waits ----------------------------------------------------------------------

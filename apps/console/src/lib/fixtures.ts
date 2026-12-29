@@ -163,6 +163,7 @@ export const queue = (q: Partial<QueueState> = {}): QueueState => ({
   delayed: 0,
   partitions: [],
   last_started_ms: NOW - 2 * HOUR,
+  started_on: [],
   usual_wait: { runs: 100, p50_ms: 400, p95_ms: 2_000 },
   ...q,
 });

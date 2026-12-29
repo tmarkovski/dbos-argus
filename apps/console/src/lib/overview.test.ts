@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { HOUR, live, NOW, overview, stats, version } from "./fixtures.js";
+import type { VersionUse } from "./api.js";
 import { figures, runningNow } from "./overview.js";
+import { plainText } from "./words.js";
 
 const notes = (o: Parameters<typeof overview>[0]) => figures(overview(o)).map((f) => [f.value, f.note]);
 
@@ -50,21 +52,40 @@ describe("figures", () => {
 });
 
 describe("what is running", () => {
+  const says = (...versions: VersionUse[]) => plainText(runningNow(live({ versions }), NOW) ?? []);
+  const old = version({
+    version: "1.44.1",
+    is_latest: false,
+    deployed_ms: NOW - 40 * HOUR,
+    last_started_ms: NOW - 5 * HOUR,
+  });
+
   it("names the application, its version and since when", () => {
-    const old = version({ version: "1.44.1", is_latest: false });
-    expect(runningNow(live({ versions: [old, version()] }), NOW)).toMatchObject({
-      apps: "storefront",
-      version: { version: "1.45.0" },
-      since: "since 09:36",
-    });
+    expect(says(old, version())).toBe("storefront, running 1.45.0 since 09:36");
+    expect(says(version({ application_name: null, deployed_ms: null }))).toBe("Running 1.45.0");
+    expect(says()).toBe("");
+  });
+
+  it("names a second version that still gets runs", () => {
+    expect(says(version(), { ...old, last_started_ms: NOW })).toBe(
+      "storefront, running 1.45.0 since 09:36, and 1.44.1",
+    );
+    const third = { ...old, version: "1.44.0", last_started_ms: NOW };
+    expect(says(version(), { ...old, last_started_ms: NOW }, third)).toMatch(/, and two other versions$/);
+  });
+
+  it("doesn't call a version running that no run has started on", () => {
+    expect(says(old, version({ last_started_ms: null }))).toBe(
+      "storefront, running 1.44.1 since Sat 22:36. 1.45.0 was deployed at 09:36, but no run has started on it yet",
+    );
+    expect(says(old, version({ last_started_ms: null, deployed_ms: NOW - 30 * HOUR }))).toBe(
+      "storefront, running 1.44.1 since Sat 22:36. " +
+        "1.45.0 was deployed yesterday at 08:36, but no run has started on it in the last day",
+    );
+    expect(says(version({ last_started_ms: null }))).toBe("storefront, version 1.45.0 since 09:36");
   });
 
   it("doesn't pick one of several applications", () => {
-    const other = version({ application_name: "billing", version: "7" });
-    expect(runningNow(live({ versions: [version(), other] }), NOW)).toEqual({
-      apps: "storefront and billing",
-      version: null,
-      since: "",
-    });
+    expect(says(version(), version({ application_name: "billing", version: "7" }))).toBe("storefront and billing");
   });
 });

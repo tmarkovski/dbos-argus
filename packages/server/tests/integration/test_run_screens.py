@@ -273,7 +273,9 @@ async def test_workflow_page(populated_db: DB) -> None:
             step(id_, 2, "DBOS.getResult", at + 1, at + 1_000, child_workflow_id=f"pay-{id_}"),
             # The worker of "b" was restarted while it waited. DBOS notes the start of the
             # attempt that got to the end of the wait, and keeps the first timeout.
-            step(id_, 3, "DBOS.recv", at + (waits if id_ == "b" else 0) + 1_000, at + 1_000 + waits),
+            step(
+                id_, 3, "DBOS.recv", at + (waits if id_ == "b" else 0) + 1_000, at + 1_000 + waits
+            ),
             step(id_, 4, "DBOS.sleep", at + 1_000, at + 1_000, output=wake),
         )
     await insert(

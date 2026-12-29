@@ -7,6 +7,7 @@
   import { lanes, worstWait } from "$lib/queues";
   import { foldLine, runLine, type Entry, type Line } from "$lib/run-list";
   import { isTroubled, isUnfinished, statusGlyph, statusWord } from "$lib/runs";
+  import { replacedBy } from "$lib/versions";
   import Chevron from "../Chevron.svelte";
   import Glyph from "../Glyph.svelte";
   import Shape from "../Shape.svelte";
@@ -32,10 +33,9 @@
   const now = $derived(clock.now);
   const waits = $derived(live ? lanes(live, now) : []);
   const waitOn = (queue: string | null) => (queue === null ? null : worstWait(waits, queue));
-  const latest = $derived(new Set(live?.versions.filter((v) => v.is_latest).map((v) => v.version)));
   /** Still going, on a version that has been replaced. */
   const isOld = (version: string | null) =>
-    version !== null && latest.size > 0 && !latest.has(version);
+    live !== null && replacedBy(live.versions, version, now) !== null;
 
   let flipped = $state<Record<string, boolean>>({});
   const isOpen = (fold: RunFold) => flipped[fold.key] ?? openAll;

@@ -5,8 +5,9 @@
  * one, so this is read off what it does record: how many slots are taken, when a
  * run last started, and which version each run was queued for.
  */
-import type { Live, QueueLimits, QueueState, VersionUse, WaitingGroup, WaitingRun } from "./api";
+import type { Live, QueueLimits, QueueState, WaitingGroup, WaitingRun } from "./api";
 import { count, duration, inWords, shortVersion, when } from "./format";
+import { inUse, isGone, lastStartOn } from "./versions";
 
 export type Slots = {
   used: number;
@@ -17,8 +18,7 @@ export type Slots = {
 };
 
 export type WaitReason =
-  /** Queued for a version that no worker has run for a while. */
-  | { kind: "version"; version: string; latest: string; lastStart: number | null }
+  | WrongVersion
   /** Every slot is taken. */
   | { kind: "full" }
   /** The queue has a rate limit and started a run within its period. */
@@ -27,6 +27,21 @@ export type WaitReason =
   | { kind: "idle"; lastStart: number | null }
   /** Nothing out of the ordinary. */
   | { kind: "soon" };
+
+/** No worker for the version they need, going by what has been started. DBOS only hands a
+ * run to a worker on the version it was queued for, and one that was queued without a
+ * version to a worker on the latest. */
+export type WrongVersion = {
+  kind: "version";
+  version: string;
+  isLatest: boolean;
+  /** They were queued without one. */
+  unversioned: boolean;
+  /** What runs are started on instead: on this queue, if others do run that version. */
+  current: string;
+  onQueue: boolean;
+  lastStart: number | null;
+};
 
 /** Runs that wait for the same thing: a queue, a partition of it, and a version. */
 export type Lane = {
@@ -85,19 +100,14 @@ function reasonFor(
   live: Pick<Live, "runs" | "versions">,
   now: number,
 ): WaitReason {
-  const { version, latest_version: latest, application_name: app } = groups[0];
   const oldest = Math.min(...groups.map((g) => g.oldest_ms));
   const limit = patience(queue);
   const tooLong = now - oldest > limit;
   const full = slots !== null && isFull(slots) || (queue !== undefined && isFull(queueSlots(queue)));
 
-  if (tooLong && version !== null && latest !== null && version !== latest) {
-    const holders = live.runs.filter((r) => r.queue_name === queue?.name);
-    const behindItsOwn = full && holders.some((r) => r.version === version);
-    const lastStart = lastStartOn(live.versions, version, app);
-    if (!behindItsOwn && (lastStart === null || now - lastStart > limit)) {
-      return { kind: "version", version, latest, lastStart };
-    }
+  if (tooLong) {
+    const found = wrongVersion(groups[0], oldest, limit, full, queue, live, now);
+    if (found) return found;
   }
   if (full) return { kind: "full" };
   const lastStart = queue?.last_started_ms ?? null;
@@ -109,15 +119,38 @@ function reasonFor(
   return { kind: "soon" };
 }
 
-export function lastStartOn(
-  versions: VersionUse[],
-  version: string,
-  app: string | null,
-): number | null {
-  const starts = versions
-    .filter((v) => v.version === version && (app === null || (v.application_name ?? app) === app))
-    .map((v) => v.last_started_ms ?? 0);
-  return Math.max(0, ...starts) || null;
+function wrongVersion(
+  { version, latest_version: latest, application_name: app }: WaitingGroup,
+  oldest: number,
+  limit: number,
+  full: boolean,
+  queue: QueueState | undefined,
+  live: Pick<Live, "runs" | "versions">,
+  now: number,
+): WrongVersion | null {
+  const needed = version ?? latest;
+  if (needed === null) return null;
+  const holders = live.runs.filter((r) => r.queue_name === queue?.name);
+  if (full && holders.some((r) => r.version === needed)) return null;
+  const isLatest = needed === latest;
+  const base = { kind: "version", version: needed, isLatest, unversioned: version === null } as const;
+
+  // Something may run it, but not on this queue, where newer runs were started on another.
+  const lastStart = lastStartOn(live.versions, needed, app);
+  const started = new Map(queue?.started_on);
+  const [newer] = [...started].filter(
+    ([v, at]) => v !== needed && at > oldest && lastStartOn(live.versions, v, app) !== null,
+  );
+  const here = started.get(needed) ?? null;
+  if (!full && !isGone(lastStart, now) && newer && (here ?? 0) < oldest) {
+    return { ...base, current: newer[0], onQueue: true, lastStart: here };
+  }
+  // Or nothing does. The latest version may only be waiting for its first run, so it is
+  // to blame only if others were started on another one in the meantime.
+  const other = inUse(live.versions, app, needed);
+  const passed = (other?.last_started_ms ?? 0) > Math.max(oldest, lastStart ?? 0);
+  if (now - (lastStart ?? 0) <= limit || (!passed && (isLatest || latest === null))) return null;
+  return { ...base, current: other?.version ?? latest ?? needed, onQueue: false, lastStart };
 }
 
 const PRIORITY_THEN_AGE = (a: WaitingRun, b: WaitingRun) =>
@@ -196,11 +229,19 @@ export function worstWait(all: Lane[], queue: string): QueueWait | null {
 }
 
 /** One sentence, for next to the runs that are waiting. */
-export function whyWaiting(lane: Pick<Lane, "reason" | "slots">, now: number): string {
+export function whyWaiting(lane: Pick<Lane, "queue" | "reason" | "slots">, now: number): string {
   const { reason, slots } = lane;
   switch (reason.kind) {
-    case "version":
-      return `Queued for ${shortVersion(reason.version)}, and no worker has run that ${sinceWhen(reason.lastStart, now)}`;
+    case "version": {
+      const version = shortVersion(reason.version);
+      const queued = reason.unversioned ? "Queued without a version" : `Queued for ${version}`;
+      if (reason.onQueue) {
+        const not = reason.unversioned ? ", not the latest" : "";
+        return `${queued}, but the workers on ${lane.queue} run ${shortVersion(reason.current)}${not}`;
+      }
+      const it = reason.unversioned ? `the latest, ${version},` : "that";
+      return `${queued}, and no worker has run ${it} ${sinceWhen(reason.lastStart, now)}`;
+    }
     case "full":
       if (slots && isFull(slots)) {
         if (slots.total === 1) return "One at a time, behind the run that has the slot";
@@ -224,7 +265,9 @@ export function waitInBrief(lane: Pick<Lane, "reason" | "slots">, now: number): 
   const { reason, slots } = lane;
   switch (reason.kind) {
     case "version":
-      return `Stuck. No ${shortVersion(reason.version)} worker ${sinceWhen(reason.lastStart, now)}`;
+      return reason.onQueue
+        ? `Stuck. The workers here run ${shortVersion(reason.current)}`
+        : `Stuck. No ${shortVersion(reason.version)} worker ${sinceWhen(reason.lastStart, now)}`;
     case "full":
       if (!slots || !isFull(slots)) return "Every slot is taken";
       if (slots.total === 1) return "One runs at a time";

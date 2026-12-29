@@ -52,6 +52,22 @@ describe("queues", () => {
     });
   });
 
+  it("says which version the workers of the queue run, if another", () => {
+    const [item] = look({
+      live: live({
+        queues: [queue({ waiting: 1, started_on: [["1.44.1", NOW - MINUTE]] })],
+        waiting: [waiting({ version: null, oldest_ms: NOW - 5 * MINUTE })],
+        versions: [version(), { ...old, last_started_ms: NOW - MINUTE }],
+      }),
+    });
+    expect(item.title).toBe("A run_billing_cycle run is stuck");
+    expect(item.detail).toBe("Queued without a version, but the workers on billing run 1.44.1, not the latest.");
+    expect(item.explanation).toBe(
+      "It was queued without a version, and DBOS only hands it to a worker on the latest, 1.45.0. " +
+        "The workers on billing run 1.44.1. It has been waiting for 5 min.",
+    );
+  });
+
   it("takes the partitions of a queue together", () => {
     const partition = (key: string, count: number) =>
       waiting({ queue_name: "crm", name: "sync", partition: key, count, oldest_ms: NOW - 4 * MINUTE });
