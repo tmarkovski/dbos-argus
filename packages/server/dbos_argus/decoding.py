@@ -333,6 +333,17 @@ def _summarize_error(value: Any) -> ErrorSummary:
             return ErrorSummary(cause.type or name, f"{step}: {cause.message}")
         case "DBOSStepTimeoutError", [step, seconds]:
             return ErrorSummary(name, f"{step} timed out after {seconds}s")
+        case "DBOSUnexpectedStepError", [_, step, called, recorded]:
+            what = f"step {step} is on record as {recorded}, but the workflow called {called}"
+            return ErrorSummary(name, what)
+        case "DBOSStepNondeterminismError", [_, step]:
+            return ErrorSummary(name, f"step {step} was recorded twice, with different results")
+        case "DBOSAwaitedWorkflowCancelledError", [workflow]:
+            return ErrorSummary(name, f"awaited workflow {workflow} was cancelled")
+        case "DBOSAwaitedWorkflowMaxRecoveryAttemptsExceeded", [workflow]:
+            return ErrorSummary(name, f"awaited workflow {workflow} was started too many times")
+        case "DBOSQueueDeduplicatedError", [_, queue, key]:
+            return ErrorSummary(name, f"{key} is already on the queue {queue}")
         case _, [*args] if args:
             scalars = [a for a in args if isinstance(a, str | int | float)]
             return ErrorSummary(name, _one_line(", ".join(map(str, scalars))) or None)

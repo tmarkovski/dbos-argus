@@ -163,6 +163,29 @@ def test_summarize_error_names_the_cause_of_exhausted_retries() -> None:
     )
 
 
+def test_summarize_errors_dbos_stores_as_constructor_arguments() -> None:
+    errors = pytest.importorskip("dbos._error")
+
+    def says(error: Exception) -> str | None:
+        return summarize_dbos_error(b64(error), "py_pickle").message
+
+    assert says(errors.DBOSUnexpectedStepError("wf", 7, "reject", "refund")) == (
+        "step 7 is on record as refund, but the workflow called reject"
+    )
+    assert says(errors.DBOSStepNondeterminismError("wf", 7)) == (
+        "step 7 was recorded twice, with different results"
+    )
+    assert says(errors.DBOSAwaitedWorkflowCancelledError("wf-1")) == (
+        "awaited workflow wf-1 was cancelled"
+    )
+    assert says(errors.DBOSAwaitedWorkflowMaxRecoveryAttemptsExceeded("wf-1")) == (
+        "awaited workflow wf-1 was started too many times"
+    )
+    assert says(errors.DBOSQueueDeduplicatedError("wf", "emails", "ana")) == (
+        "ana is already on the queue emails"
+    )
+
+
 # --- inputs ---------------------------------------------------------------------
 
 
