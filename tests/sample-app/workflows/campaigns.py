@@ -1,7 +1,9 @@
 """Marketing campaign fan-out.
 
-`send_campaign` runs on the `emails` queue and enqueues N `deliver_message`
-children back onto the same queue (concurrency=20), so they drain in parallel.
+`send_campaign` runs on the `campaigns` queue and enqueues N `deliver_message`
+children onto `emails` (concurrency=20), so they drain in parallel. Two queues,
+because a campaign holds its slot while it waits for its messages: on one queue,
+20 campaigns at once would leave no slot for a message, and wait forever.
 Demonstrates:
 - fan-out from a parent workflow
 - many ENQUEUED rows draining together

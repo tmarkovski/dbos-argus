@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
+from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 from dbos_argus.realtime.channel import BroadcastChannel, KeyedChannel
@@ -14,6 +17,8 @@ from dbos_argus.realtime.protocol import (
     SnapshotMessage,
     UpdateMessage,
 )
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 
 class _FakeWebSocket:
@@ -164,6 +169,112 @@ async def test_unsubscribe_drops_poller_on_last_subscriber() -> None:
     assert hub.poller_count == 0
 
     hub.detach(conn)
+
+
+class SlowSqliteChannel(BroadcastChannel):
+    """Counts the runs in a SQLite file, slowly enough to leave in the middle."""
+
+    name = "slow-sqlite"
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self.engine = engine
+        self.reading = asyncio.Event()
+        self.finished = asyncio.Event()
+
+    async def snapshot(self, params: dict[str, Any] | None) -> Any:
+        async with self.engine.connect() as conn:
+            self.reading.set()
+            rows = await conn.execute(
+                text(
+                    "WITH RECURSIVE n(i) AS"
+                    " (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500000)"
+                    " SELECT count(*) FROM n, runs"
+                )
+            )
+            count = rows.scalar()
+        self.finished.set()
+        return count
+
+
+async def test_leaving_in_the_middle_of_a_read_leaves_no_lock(tmp_path: Path) -> None:
+    """SQLite holds on to the lock of a read that is cancelled halfway, and nobody
+    can write to the database until it is let go."""
+    path = tmp_path / "app.sqlite"
+    with closing(sqlite3.connect(path)) as app:
+        app.execute("CREATE TABLE runs (id INTEGER)")
+        app.execute("INSERT INTO runs VALUES (1)")
+        app.commit()
+    engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
+    channel = SlowSqliteChannel(engine)
+    hub = RealtimeHub(default_interval_ms=10_000)
+    hub.register_channel(channel)
+    conn = _make_conn()
+    hub.attach(conn)
+
+    hub.subscribe(conn, "s1", "slow-sqlite", None)
+    await channel.reading.wait()
+    await asyncio.sleep(0.01)
+    assert not channel.finished.is_set()
+    hub.detach(conn)
+
+    def write() -> None:
+        with closing(sqlite3.connect(path, timeout=3)) as app:
+            app.execute("INSERT INTO runs VALUES (2)")
+            app.commit()
+
+    await asyncio.to_thread(write)
+    await asyncio.wait_for(channel.finished.wait(), timeout=3)
+    await engine.dispose()
+
+
+class GatedChannel(BroadcastChannel):
+    """Looks at the database for as long as the test wants."""
+
+    name = "gated"
+
+    def __init__(self) -> None:
+        self.looking = asyncio.Event()
+        self.gate = asyncio.Event()
+        self.snapshots = 0
+
+    async def cursor(self, params: dict[str, Any] | None) -> Any:
+        self.looking.set()
+        await self.gate.wait()
+        return "v1"
+
+    async def snapshot(self, params: dict[str, Any] | None) -> Any:
+        self.snapshots += 1
+        return {}
+
+
+async def test_a_poller_nobody_listens_to_starts_no_other_read() -> None:
+    channel = GatedChannel()
+    hub = RealtimeHub(default_interval_ms=10_000)
+    hub.register_channel(channel)
+    conn = _make_conn()
+    hub.attach(conn)
+    hub.subscribe(conn, "s1", "gated", None)
+    await channel.looking.wait()
+    [poller] = [t for t in asyncio.all_tasks() if t.get_name() == "poller:gated"]
+
+    hub.detach(conn)
+    channel.gate.set()
+    await asyncio.wait_for(poller, timeout=1)
+
+    assert channel.snapshots == 0
+
+
+async def test_a_waiting_poller_ends_when_nobody_listens() -> None:
+    hub = RealtimeHub(default_interval_ms=10_000)
+    hub.register_channel(StaticChannel())
+    conn = _make_conn()
+    hub.attach(conn)
+    hub.subscribe(conn, "s1", "static", None)
+    await asyncio.sleep(0.01)
+    [poller] = [t for t in asyncio.all_tasks() if t.get_name() == "poller:static"]
+
+    hub.detach(conn)
+    await asyncio.wait_for(poller, timeout=1)
 
 
 async def test_broadcast_channel_shares_one_poller() -> None:

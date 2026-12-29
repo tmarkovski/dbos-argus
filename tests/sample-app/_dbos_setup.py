@@ -34,6 +34,7 @@ QUEUE_CONFIGS: dict[str, int] = {
     "onboarding": 5,
     "orders": 10,
     "billing": 5,
+    "campaigns": 10,
     "emails": 20,
     "payments": 2,
     "returns": 5,
@@ -138,7 +139,7 @@ def init_dbos(
     # hands a queued run only to a worker on that run's version. So every process
     # registers all of them, also the ones it never runs. If only some processes
     # knew `scheduled`, the campaigns that `sweep_abandoned_carts` enqueues would
-    # wait forever for an `emails` worker on the metrics runner's version.
+    # wait forever for a `campaigns` worker on the metrics runner's version.
     # `scheduled` imports the `workflows` package.
     import scheduled  # noqa: F401
 

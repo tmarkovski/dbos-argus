@@ -4,7 +4,7 @@ Models a small SaaS platform's recurring maintenance work:
 
 - `rollup-platform-metrics` — every 5m. Aggregate platform KPIs.
 - `sweep-abandoned-carts` — every 5m. Find stale carts, enqueue recovery
-  campaigns onto the `emails` queue.
+  campaigns onto the `campaigns` queue.
 - `reconcile-inventory` — every 15m. Reconcile inventory snapshots.
 
 `argus-scheduler` imports this module to own the cron tick loop and the
@@ -85,10 +85,10 @@ def rollup_platform_metrics(scheduled_at: datetime, context: Any = None) -> None
 def sweep_abandoned_carts(scheduled_at: datetime, context: Any = None) -> None:
     audit(f"cart-sweep:{scheduled_at.isoformat()}")
     cart_ids = find_abandoned_carts()
-    # Hand each recovery off to the campaigns engine, on the emails queue.
-    # The dashboard then shows scheduler → metrics queue → emails fan-out.
+    # Hand each recovery off to the campaigns engine, on the campaigns queue.
+    # The dashboard then shows scheduler → metrics queue → campaigns → emails.
     for cart_id in cart_ids:
-        DBOS.enqueue_workflow("emails", send_campaign, f"cart-recovery-{cart_id}", 1)
+        DBOS.enqueue_workflow("campaigns", send_campaign, f"cart-recovery-{cart_id}", 1)
     log_event(f"swept {len(cart_ids)} abandoned carts ({scheduled_at.isoformat()})")
 
 

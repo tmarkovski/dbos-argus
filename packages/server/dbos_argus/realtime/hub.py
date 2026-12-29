@@ -108,8 +108,10 @@ class Poller:
       - Loop body: `cursor()` → if changed, `snapshot()` → broadcast.
       - On `add(sub)`: if a snapshot is already cached, send it directly to
         the new subscriber; otherwise the next loop tick will broadcast.
-      - On `remove(sub)`: when the subscription set is empty, cancels its
-        own task and signals the hub to forget it.
+      - On `remove(sub)`: when the subscription set is empty, tells its own
+        task to end and signals the hub to forget it. A read that is under way
+        still runs to its end: SQLite keeps the lock of one that is cancelled
+        halfway, and the DBOS app can't write for as long as it is held.
     """
 
     def __init__(
@@ -159,8 +161,6 @@ class Poller:
         if not self.subs:
             self._stopping = True
             self._wake.set()
-            if self._task is not None:
-                self._task.cancel()
             self._on_empty(self)
 
     def _broadcast_snapshot(self) -> None:
@@ -218,6 +218,8 @@ class Poller:
                     self._last_error = str(e)
                 continue
 
+            if self._stopping:
+                return
             if cursor is not NoCursor and cursor == self._last_cursor and self.has_snapshot:
                 # No change since last broadcast — skip the heavy query.
                 continue

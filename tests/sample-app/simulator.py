@@ -66,6 +66,7 @@ WORKER_PROFILES: list[WorkerProfile] = [
     WorkerProfile(queue="onboarding", spawn_period_sec=240, duration_sec=45),
     WorkerProfile(queue="orders", spawn_period_sec=180, duration_sec=60),
     WorkerProfile(queue="billing", spawn_period_sec=300, duration_sec=30),
+    WorkerProfile(queue="campaigns", spawn_period_sec=120, duration_sec=90),
     WorkerProfile(queue="emails", spawn_period_sec=120, duration_sec=90),
     WorkerProfile(queue="payments", spawn_period_sec=180, duration_sec=45),
     WorkerProfile(queue="returns", spawn_period_sec=420, duration_sec=45),
@@ -130,10 +131,12 @@ def _build_use_cases() -> list[UseCase]:
         ),
         UseCase(
             name="send_campaign",
-            queue="emails",
+            queue="campaigns",
             interval_sec=120,
             jitter_sec=30,
-            enqueue_fn=lambda: DBOS.enqueue_workflow("emails", send_campaign, _rand_campaign_id()),
+            enqueue_fn=lambda: DBOS.enqueue_workflow(
+                "campaigns", send_campaign, _rand_campaign_id()
+            ),
         ),
         UseCase(
             name="process_return",
@@ -212,7 +215,7 @@ def _enqueue_loop(state: _State, use_case: UseCase) -> None:
 
 
 def _spawn_loop(state: _State, profile: WorkerProfile) -> None:
-    # Stagger initial spawns so we don't fork seven subprocesses simultaneously.
+    # Stagger initial spawns so we don't fork every worker at once.
     time.sleep(random.uniform(5, profile.spawn_period_sec / 2))
     while not state.stop:
         _spawn_worker(state, profile.queue, profile.duration_sec)
