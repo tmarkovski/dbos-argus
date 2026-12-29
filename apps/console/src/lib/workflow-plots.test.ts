@@ -7,6 +7,7 @@ import {
   columnAt,
   columns,
   columnTicks,
+  columnTimes,
   deployLines,
   dotAt,
   spentOn,
@@ -127,11 +128,24 @@ describe("times under the columns", () => {
     expect(ticks.map((t) => [t.label, t.x])).toEqual([["Mon 06:00", 50]]);
   });
 
+  it("are those of the runs when there is room for them", () => {
+    const few = workflowPage({ runs: [pageRun(20 * HOUR), pageRun(5 * MINUTE), pageRun(4 * MINUTE)] });
+    const plot = columns(few, WIDTH);
+    expect(columnTimes(plot, few, WIDTH)).toEqual(["Sun 18:36", "14:31", "14:32"]);
+    expect(columnTimes(plot, few, 240)).toBeNull();
+    const more = workflowPage({ runs: many(40, 10 * HOUR) });
+    expect(columnTimes(columns(more, WIDTH), more, WIDTH)).toBeNull();
+    const none = workflowPage();
+    expect(columnTimes(columns(none, WIDTH), none, WIDTH)).toBeNull();
+  });
+
   it("fall back to when the first run started", () => {
-    const page = workflowPage({ runs: many(3, 4 * MINUTE) });
-    expect(columnTicks(columns(page, WIDTH), page, WIDTH)).toEqual([
-      { at: NOW - 4 * MINUTE, label: "14:32", x: 0 },
-    ]);
+    const page = workflowPage({ runs: many(4, 4 * MINUTE) });
+    const [tick, ...more] = columnTicks(columns(page, 200), page, 200);
+    expect(more).toEqual([]);
+    expect(tick).toMatchObject({ at: NOW - 4 * MINUTE, label: "14:32" });
+    // In the middle of its 50 px.
+    expect(2 * tick.x + (5 * 6.6) / 2).toBeCloseTo(25);
     const none = workflowPage();
     expect(columnTicks(columns(none, WIDTH), none, WIDTH)).toEqual([]);
   });

@@ -190,6 +190,18 @@ export function columns(page: WorkflowPage, width: number): Columns {
   };
 }
 
+/** For 12 px text, and what keeps two labels apart. */
+const PER_CHARACTER = 6.6;
+const LABELS_APART = 22;
+
+/** When each run was created, to go under its column. null when there isn't room for that. */
+export function columnTimes({ runs }: Columns, { until_ms }: WorkflowPage, width: number): string[] | null {
+  if (runs.length === 0 || runs.length * LABELS_APART > width) return null;
+  const labels = runs.map((r) => when(r.created_ms, until_ms));
+  const longest = Math.max(...labels.map((l) => l.length)) * PER_CHARACTER;
+  return longest + LABELS_APART <= width / runs.length ? labels : null;
+}
+
 /** Round times, each at the first run that started after it. Columns are evenly spaced,
  * so the times aren't. */
 export function columnTicks(
@@ -206,14 +218,17 @@ export function columnTicks(
   const ticks = timeTicks(like, since, until_ms).flatMap(({ at, label: text }) => {
     const i = runs.findIndex((r) => r.created_ms >= at);
     const from = (i / runs.length) * width;
-    const to = from + text.length * 6.6;
+    const to = from + text.length * PER_CHARACTER;
     if (i < 0 || from < free || to > now) return [];
-    free = to + 22;
+    free = to + LABELS_APART;
     return [{ at, label: text, x: (100 * i) / runs.length }];
   });
   if (ticks.length > 0 || runs.length === 0) return ticks;
+  // The first run's own, under its column.
   const [{ created_ms }] = runs;
-  return [{ at: created_ms, label: when(created_ms, until_ms), x: 0 }];
+  const label = when(created_ms, until_ms);
+  const left = Math.max(0, (width / runs.length - label.length * PER_CHARACTER) / 2);
+  return [{ at: created_ms, label, x: (100 * left) / width }];
 }
 
 export type Deploy = {

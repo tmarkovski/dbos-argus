@@ -6,7 +6,7 @@
   import { clock, count, duration, shortVersion } from "$lib/format";
   import { runHref, runsHref } from "$lib/links";
   import { isRunning, statusWord } from "$lib/runs";
-  import { bandOf, belowTheLine, columnAt, columns, columnTicks, deployLines, spentOn, waitWord } from "$lib/workflow-plots";
+  import { bandOf, belowTheLine, columnAt, columns, columnTicks, columnTimes, deployLines, spentOn, waitWord } from "$lib/workflow-plots";
   import { mostlyQueuedFor } from "$lib/workflow-story";
   import PlotTooltip from "../PlotTooltip.svelte";
 
@@ -16,6 +16,7 @@
   // Something to draw before the first measurement, at about the right shape.
   const across = $derived(width || 1000);
   const plot = $derived(columns(page, across));
+  const times = $derived(columnTimes(plot, page, across));
   const ticks = $derived(columnTicks(plot, page, across));
   const deploys = $derived(deployLines(plot, page, across));
   const waiting = $derived(waitWord(page.steps));
@@ -183,9 +184,15 @@
   </div>
 
   <div class="text-ink-3 relative mt-2.5 ml-14 h-5 text-xs tabular-nums">
-    {#each ticks as tick (tick.at)}
-      <span class="absolute whitespace-nowrap" style:left="{tick.x}%">{tick.label}</span>
-    {/each}
-    <span class="text-ink absolute right-0 font-medium">Now</span>
+    {#if times}
+      {#each times as time, i (i)}
+        <span class="absolute -translate-x-1/2 whitespace-nowrap" style:left="{(100 * (i + 0.5)) / times.length}%">{time}</span>
+      {/each}
+    {:else}
+      {#each ticks as tick (tick.at)}
+        <span class="absolute whitespace-nowrap" style:left="{tick.x}%">{tick.label}</span>
+      {/each}
+      <span class="text-ink absolute right-0 font-medium">Now</span>
+    {/if}
   </div>
 </section>
