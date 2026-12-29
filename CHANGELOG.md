@@ -49,6 +49,8 @@ runs by the call that started them, and shows what a run was doing over time.
 ### Changed
 - A top bar replaces the sidebar, with four places: Overview, Runs, Workflows,
   and Queues and schedules. The console works at phone width.
+- A new logo. The eye is built from blocks, drawn like the slots on the queues
+  page, and the browser and home-screen icons match it.
 - `#/workflows/` lists workflows now, and runs moved to `#/runs/`. Old links to a
   run, a queue's runs, schedules and messages lead to the new pages.
 - The time range is one of 1 hour, 24 hours, 7 days or 30 days on every screen,
