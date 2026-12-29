@@ -166,6 +166,8 @@
   html {
     @apply font-sans;
     scroll-padding-top: 24px;
+    /* Room for the scroll bar on short pages too, so nothing moves between pages. */
+    scrollbar-gutter: stable;
   }
   body {
     @apply bg-canvas text-ink text-sm/5 antialiased;

@@ -131,7 +131,7 @@
         <Glyph kind="fail" size={12} />Disconnected
       {/if}
     </button>
-    <div class="-mr-2 flex items-center">
+    <div class="-mr-2 flex flex-none items-center">
       <GithubLink />
       <button
         type="button"
