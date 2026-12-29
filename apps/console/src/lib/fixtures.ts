@@ -427,6 +427,7 @@ const stepsOf = (id: string, { steps = [] }: Sketch): RunStep[] =>
     completed_at: at(to),
     event_key: null,
     sleep_requested_ms: null,
+    copied: false,
     error_type: null,
     error_message: null,
     ...more,
@@ -441,6 +442,7 @@ function phasesOf({ at: [queued, began, ended], status, steps = [], more = {} }:
   if (began === null) return out;
   let last = began;
   steps.forEach(([name, from, to, step], i) => {
+    if (step?.copied) return;
     const waits = ["DBOS.sleep", "DBOS.recv", "DBOS.getEvent"].includes(name);
     const kind = step?.has_error ? "failed" : waits ? "wait" : name === "DBOS.getResult" ? "child" : "work";
     out.push(phase(kind, from, to, step?.function_id ?? i + 1));

@@ -3,7 +3,7 @@
 import type { FamilyRun, RunDetail, RunFork, Usual } from "./api";
 import {
   descend,
-  firstToFail,
+  failedFirst,
   isStart,
   ranFor,
   type Piece,
@@ -11,11 +11,13 @@ import {
 } from "./family";
 import {
   clockSeconds,
+  count,
   daysAgo,
   duration,
   elapsed,
   fullTime,
   inWords,
+  InWords,
   list,
   plural,
   shortId,
@@ -66,14 +68,20 @@ export function story(
     };
   }
   if (root.failed) {
-    return { title: `Failed after ${duration(ran)}`, text: together([...howItFailed(root), rerun]) };
+    return {
+      title: `Failed after ${duration(ran)}`,
+      text: together([...howItFailed(root), tookOver(root), rerun]),
+    };
   }
   if (record.status === "CANCELLED") return cancelled(root, now, rerun);
   return {
     title: `Finished in ${duration(ran)}`,
     text: together([
       timeSpent(path, root),
-      compared(ran, usual),
+      // With steps to skip it had less to do than others.
+      root.copied.length === 0 && compared(ran, usual),
+      tookOver(root),
+      failedInside(root),
       startsNeeded(record),
       rerun,
     ]),
@@ -236,7 +244,7 @@ function howItFailed(root: Run): Words[] {
   } else {
     out.push([error_type ? { code: error_type } : "Its error can’t be decoded", "."]);
   }
-  const origin = firstToFail(root);
+  const [origin] = failedFirst(root);
   if (origin && origin !== root) {
     const at = origin.steps.findLast((s) => s.has_error && !isStart(s));
     const same = origin.record.error_message === error_message;
@@ -314,6 +322,22 @@ function compared(ran: number, usual: Usual | undefined): Words | null {
   if (!past) return null;
   const long = ran > past.p95_ms;
   return [`${long ? "That is long: usually" : "Usually"} it takes ${duration(past.p50_ms)}.`];
+}
+
+function tookOver({ record, copied }: Run): Words | null {
+  const from = record.forked_from;
+  if (from === null || copied.length === 0) return null;
+  return ["It took over its first steps from ", { code: shortId(from), href: runHref(from), title: from }, "."];
+}
+
+/** For a run that succeeded all the same. */
+function failedInside(root: Run): Words | null {
+  const [first, ...others] = failedFirst(root);
+  if (!first) return null;
+  const name = { code: first.name, href: runHref(first.id), title: first.id };
+  return others.length === 0
+    ? ["One run inside it failed, ", name, "."]
+    : [`${InWords(others.length + 1)} runs inside it failed, first of all `, name, "."];
 }
 
 function startsNeeded(record: FamilyRun): Words | null {
@@ -433,8 +457,8 @@ function attributes(value: unknown): Fact[] {
 export function familyInShort(root: Run): string {
   const runs = descend(root);
   if (runs.length === 1) return root.failed ? "One run, which failed" : "One run";
-  const failed = runs.filter((r) => r.failed && !r.children.some((c) => c.failed));
-  const size = `${runs.length} runs`;
+  const failed = failedFirst(root);
+  const size = `${count(runs.length)} runs`;
   if (failed.length === 0) return size;
   const names = new Set(failed.map((r) => r.name));
   const what = names.size === 1 ? `failed ${[...names][0]}` : "failed";

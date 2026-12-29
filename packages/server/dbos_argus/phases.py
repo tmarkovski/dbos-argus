@@ -25,6 +25,14 @@ MESSAGE_WAITS = ("DBOS.recv", "DBOS.getEvent")
 CHILD_WAITS = ("DBOS.getResult", "DBOS.waitFirst", "DBOS.asyncio_wait")
 
 
+def is_copied(step: StepRow, forked_ms: int | None) -> bool:
+    """Whether a run took this step over from the run it was forked from, at
+    `forked_ms`. DBOS copies such steps along with the times they had there, so they
+    say nothing about what the fork itself did."""
+    done = step.completed_at_epoch_ms
+    return forked_ms is not None and done is not None and done <= forked_ms
+
+
 class Phase(BaseModel):
     kind: PhaseKind
     start_ms: int
@@ -96,7 +104,8 @@ def run_phases(
     child_started_ms: Mapping[str, int | None],
     now_ms: int,
 ) -> list[Phase]:
-    """Phases in the order they began. `steps` is ordered by function id.
+    """Phases in the order they began. `steps` is ordered by function id, without
+    copied ones.
 
     `child_started_ms` says when each child run was picked up, so that waiting for
     one that is itself queued counts as queueing."""
@@ -110,7 +119,7 @@ def run_phases(
 
     # A restarted run's dispatch time is its latest one, which lands after steps
     # that earlier attempts recorded.
-    first_step = timed[0].started_at_epoch_ms if timed else None
+    first_step = max(timed[0].started_at_epoch_ms or 0, run.created_ms) if timed else None
     began = min(
         t for t in (run.dispatched_ms, first_step, end_ms if not timed else None) if t is not None
     )
@@ -125,7 +134,8 @@ def run_phases(
     parked = current_wait(timed, now_ms) if active else None
     last_ms = began
     for i, step in enumerate(timed):
-        start = step.started_at_epoch_ms or 0
+        # A fork also waits out a sleep that began before it existed.
+        start = max(step.started_at_epoch_ms or 0, run.created_ms)
         stop = step.completed_at_epoch_ms if step.completed_at_epoch_ms is not None else start
         previous = timed[i - 1] if i else None
         is_last = i == len(timed) - 1

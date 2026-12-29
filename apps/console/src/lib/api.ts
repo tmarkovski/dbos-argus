@@ -418,6 +418,8 @@ export type RunStep = {
   completed_at: string | null;
   event_key: string | null;
   sleep_requested_ms: number | null;
+  /** Whether a fork took it over instead of running it, times included. */
+  copied: boolean;
   error_type: string | null;
   error_message: string | null;
 };

@@ -56,7 +56,8 @@
     return `${time(from)} to ${daysAgo(from, to) === 0 ? clockSeconds(to) : fullTime(to)}`;
   };
   const ran = $derived(ranFor(run, now));
-  const usual = $derived(known(detail.usual[record.name ?? ""]));
+  // A run that took over steps had less to do than others.
+  const usual = $derived(run.copied.length > 0 ? null : known(detail.usual[record.name ?? ""]));
   const queued = $derived((run.began ?? now) - run.created);
   const wasQueued = $derived(record.queue_name !== null || run.began === null);
 

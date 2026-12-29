@@ -217,7 +217,8 @@
     for (const event of detail.events) {
       if (event.workflow_id !== root.id) continue;
       event.history.forEach((set, i) => {
-        if (set.completed_at === null) return;
+        // Those of a fork can be from the run it was forked from.
+        if (set.completed_at === null || Date.parse(set.completed_at) < root.created) return;
         const value = inLine(set.value_decoded, 60);
         const label = i === 0 ? event.key : inLine(set.value_decoded, 24);
         const at = x(Date.parse(set.completed_at));

@@ -42,6 +42,24 @@ it("ends with what the run is doing now", () => {
   expect(list({ a: { at: [0, null, null] } }, now)).toEqual([]);
 });
 
+it("sets apart what a fork took over", () => {
+  const copied = { copied: true };
+  expect(
+    list({
+      fork: {
+        at: [100, 101, 110],
+        more: { forked_from: "first" },
+        steps: [
+          ["load", 0, 2, copied],
+          ["send", 2, 2, { ...copied, ...starts("a") }],
+          ["DBOS.getResult", 2, 20, { ...copied, ...starts("a") }],
+          ["report", 101, 110],
+        ],
+      },
+    }),
+  ).toEqual(["load Copied", "send Copied", "report 9.0 s"]);
+});
+
 it("doesn't list how long a message was waited for at most", () => {
   const sketch: Sketch = {
     at: [0, 0, 46],

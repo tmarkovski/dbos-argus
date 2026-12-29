@@ -4,7 +4,7 @@ import {
   criticalPath,
   delayBy,
   descend,
-  firstToFail,
+  failedFirst,
   heldUp,
   pieceName,
   ranFor,
@@ -80,6 +80,13 @@ describe("a family of runs", () => {
     expect(last?.child).toBe(get("child"));
     // Without anything to wait for, it is busy with a step.
     expect(get("child").pieces.at(-1)?.kind).toBe("running");
+  });
+
+  it("counts from the start when the run wasn't queued, though its first step came later", () => {
+    const runs = buildFamily(family({ a: { at: [0, 0, 60], steps: [["load", 5, 60]] } }));
+    const run = runs.get("a") as Run;
+    expect(ranFor(run, NOW)).toBe(60 * SECOND);
+    expect(run.pieces.map((p) => p.kind)).toEqual(["gap", "work"]);
   });
 
   it("counts from when a worker took the run", () => {
@@ -178,8 +185,8 @@ describe("failures", () => {
   });
 
   it("began in the innermost run that failed", () => {
-    expect(firstToFail(failing.root)?.id).toBe("pay");
-    expect(firstToFail(read(campaign).root)).toBeNull();
+    expect(failedFirst(failing.root).map((r) => r.id)).toEqual(["pay"]);
+    expect(failedFirst(read(campaign).root)).toEqual([]);
   });
 
   it("counts tries of the step it failed at, whatever it slept between them", () => {

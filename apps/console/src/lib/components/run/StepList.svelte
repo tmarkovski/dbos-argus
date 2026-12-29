@@ -2,7 +2,7 @@
   // What a run did, one line per step. A step opens to show what came of it.
   import type { Run } from "$lib/family";
   import { count, duration, soFar } from "$lib/format";
-  import type { Selection } from "$lib/links";
+  import { runHref, type Selection } from "$lib/links";
   import { stepResultUrl } from "$lib/payloads.svelte";
   import { stepItems, type StepItem } from "$lib/run-steps";
   import Glyph from "../Glyph.svelte";
@@ -126,6 +126,14 @@
           {#if open && item.step}
             {@const { function_id, error_type, error_message, sleep_requested_ms, has_output } = item.step}
             <div class="pt-0.5 pb-3" use:reveal>
+              {#if item.step.copied && run.record.forked_from}
+                <p class="text-ink-2 mb-2">
+                  This run was forked from
+                  <a href={runHref(run.record.forked_from)} class="code quiet-link text-xs wrap-anywhere"
+                    >{run.record.forked_from}</a
+                  > and took this over from it.
+                </p>
+              {/if}
               {#if item.failed}
                 <ErrorBox
                   type={error_type ?? "It failed"}

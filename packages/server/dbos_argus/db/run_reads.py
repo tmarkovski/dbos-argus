@@ -338,7 +338,8 @@ async def read_steps(
     conn: AsyncConnection, p: str, workflow_ids: Sequence[str]
 ) -> dict[str, list[StepRow]]:
     """The steps of each run by function id. Of a run with a great many, the first
-    `_STEPS_PER_RUN` and the last two, which tell what it is doing now."""
+    `_STEPS_PER_RUN` and the last two, which tell what it is doing now. Without those
+    a fork took over (see `phases.is_copied`)."""
     out: dict[str, list[StepRow]] = {i: [] for i in workflow_ids}
     if not workflow_ids:
         return out
@@ -352,7 +353,13 @@ async def read_steps(
                 o.error IS NOT NULL AS has_error,
                 CASE WHEN o.function_name = 'DBOS.sleep' THEN o.output END AS sleep_output_raw
             FROM {p}operation_outputs o
+            JOIN {p}workflow_status ws ON ws.workflow_uuid = o.workflow_uuid
             WHERE o.workflow_uuid IN :ids
+              AND (
+                  ws.forked_from IS NULL
+                  OR o.completed_at_epoch_ms IS NULL
+                  OR o.completed_at_epoch_ms > ws.created_at
+              )
               AND (
                   o.function_id <= {_STEPS_PER_RUN}
                   OR o.function_id >= (

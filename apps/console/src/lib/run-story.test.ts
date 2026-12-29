@@ -32,6 +32,26 @@ describe("what became of a run", () => {
     );
   });
 
+  it("mentions failures it got over", () => {
+    const batch = (status = "SUCCESS", ended = 5): Sketch => ({ name: "batch", parent: "send", at: [1, 1, ended], status });
+    const steps: Sketch["steps"] = ["a", "b", "c"].map((id) => ["batch", 1, 1, starts(id)]);
+    expect(tell({ send: { at: [0, 0, 7], steps }, a: batch(), b: batch("ERROR"), c: batch() })).toBe(
+      "Finished in 7.0 s. One run inside it failed, batch.",
+    );
+    expect(tell({ send: { at: [0, 0, 7], steps }, a: batch("ERROR"), b: batch("ERROR"), c: batch() })).toBe(
+      "Finished in 7.0 s. Two runs inside it failed, first of all batch.",
+    );
+  });
+
+  it("doesn't hold a fork to the usual time if it had less to do", () => {
+    const fork: Sketch = {
+      at: [50, 50, 51],
+      more: { forked_from: "order-7" },
+      steps: [["load", 0, 5, { copied: true }], ["report", 50, 51]],
+    };
+    expect(tell({ send: fork }, { usual })).toBe("Finished in 1.0 s. It took over its first steps from order-7.");
+  });
+
   it("follows a failure to where it began", () => {
     const failed: Record<string, Sketch> = {
       order: {

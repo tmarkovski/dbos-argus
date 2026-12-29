@@ -28,6 +28,17 @@ export function stepItems(run: Run, now: number): StepItem[] {
     else items.push({ ...empty(`run ${child.id}`), name: child.name, code: true, children: [child] });
   };
 
+  for (const step of run.copied) {
+    if (isPublish(step) || isChildWait(step) || step.function_name === "DBOS.sleep") continue;
+    items.push({
+      ...empty(`step ${step.function_id}`),
+      name: step.function_name,
+      code: true,
+      step,
+      failed: step.has_error,
+      took: "Copied",
+    });
+  }
   for (const step of run.steps) {
     const child = isStart(step) ? childById.get(step.child_workflow_id ?? "") : undefined;
     if (child) {

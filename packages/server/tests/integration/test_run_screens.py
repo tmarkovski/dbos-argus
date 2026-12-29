@@ -572,6 +572,54 @@ async def test_a_run_says_what_each_of_its_family_was_doing(
     assert await main.fetch_workflow_detail("nobody") is None
 
 
+async def test_a_fork_only_did_what_came_after_the_steps_it_took_over(
+    populated_db: DB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _ = populated_db
+    monkeypatch.setattr(main, "db", db)
+    monkeypatch.setattr(main, "_now_ms", lambda: T0 + 20_000)
+    monkeypatch.setattr(main, "_usual", TimedCache(0))
+    copied = (
+        step("fork", 1, "load", T0 + 100, T0 + 900),
+        step("fork", 2, "pay", T0 + 900, T0 + 950),
+    )
+    await insert(
+        db,
+        "workflow_status",
+        workflow("fork", "SUCCESS", T0 + 9_000, forked_from="first", completed_at=T0 + 9_500,
+                 started_at_epoch_ms=T0 + 9_100),
+        workflow("queued", "ENQUEUED", T0 + 9_000, forked_from="first"),
+    )  # fmt: skip
+    await insert(
+        db,
+        "operation_outputs",
+        *copied,
+        step("fork", 3, "ship", T0 + 9_100, T0 + 9_400),
+        *({**s, "workflow_uuid": "queued"} for s in copied),
+    )
+
+    fork = await main.fetch_workflow_detail("fork")
+    assert fork is not None
+    assert [(s.function_name, s.copied) for s in fork.steps] == [
+        ("load", True),
+        ("pay", True),
+        ("ship", False),
+    ]
+    assert [(p.kind, p.start_ms - T0, (p.end_ms or 0) - T0) for p in fork.family[0].phases] == [
+        ("queued", 9_000, 9_100),
+        ("work", 9_100, 9_400),
+    ]
+    queued = await main.fetch_workflow_detail("queued")
+    assert queued is not None
+    assert [(p.kind, p.end_ms) for p in queued.family[0].phases] == [("queued", None)]
+
+    own = await db.read(run_reads.read_steps, ["fork", "queued"], missing={})
+    assert {k: [s.function_name for s in v] for k, v in own.items()} == {
+        "fork": ["ship"],
+        "queued": [],
+    }
+
+
 async def test_usual_times_come_from_successful_runs(populated_db: DB) -> None:
     db, _ = populated_db
     await insert(

@@ -37,7 +37,15 @@ from .decoding import (
 )
 from .live import EMPTY_LIVE_ROWS, Live, build_live, latest_version, read_live_rows
 from .overview import Overview, OverviewRange, build_overview, overview_query, read_unread
-from .phases import Phase, RunTimes, Wait, current_wait, run_phases, sleep_wake_ms
+from .phases import (
+    Phase,
+    RunTimes,
+    Wait,
+    current_wait,
+    is_copied,
+    run_phases,
+    sleep_wake_ms,
+)
 from .runs import (
     RunList,
     RunListRows,
@@ -361,6 +369,8 @@ class WorkflowStep(BaseModel):
     # derived from `output` (unix wakeup seconds) - `started_at`. Computed
     # server-side so we don't have to ship the raw output column.
     sleep_requested_ms: int | None
+    # Whether a fork took it over instead of running it, times included.
+    copied: bool
     # The error on one line, for steps that raised.
     error_type: str | None = None
     error_message: str | None = None
@@ -594,6 +604,7 @@ def _build_workflow_detail(detail: WorkflowDetailRows, workflow_id: str) -> Work
         )
         for r in detail.family
     ]
+    forked_ms = {r.workflow_uuid: r.created_ms for r in detail.family if r.forked_from is not None}
     steps = [
         WorkflowStep(
             workflow_id=s.workflow_uuid,
@@ -614,6 +625,7 @@ def _build_workflow_detail(detail: WorkflowDetailRows, workflow_id: str) -> Work
             ),
             event_key=s.event_key,
             sleep_requested_ms=_sleep_requested_ms(s),
+            copied=is_copied(s, forked_ms.get(s.workflow_uuid)),
         )
         for s in detail.steps
     ]
@@ -704,8 +716,9 @@ async def fetch_workflow_detail(workflow_id: str) -> WorkflowDetail | None:
     usual = await fetch_usual(now_ms)
 
     steps_of: dict[str, list[StepRow]] = {}
-    for step in rows.steps:
-        steps_of.setdefault(step.workflow_uuid, []).append(step)
+    for step, s in zip(rows.steps, detail.steps, strict=True):
+        if not s.copied:
+            steps_of.setdefault(step.workflow_uuid, []).append(step)
     dispatched = {r.workflow_uuid: r.dispatched_ms for r in rows.family}
     times = {
         r.workflow_uuid: RunTimes(r.status, r.created_ms, r.dispatched_ms, r.completed_ms)

@@ -39,6 +39,8 @@ export type Run = {
   /** In the order they were started. */
   children: Run[];
   steps: RunStep[];
+  /** What it took over from the run it was forked from, and didn't run itself. */
+  copied: RunStep[];
   created: number;
   /** When a worker first took it, null while it is queued. */
   began: number | null;
@@ -68,8 +70,8 @@ export function buildFamily(detail: RunDetail): Map<string, Run> {
   for (const record of detail.family) {
     const [first] = record.phases;
     const created = ms(record.created_at);
-    // Without a phase it was over within a millisecond.
-    const began = first?.kind === "queued" ? first.end_ms : (first?.start_ms ?? created);
+    // A run that wasn't queued may still have taken a moment to get to its first step.
+    const began = first?.kind === "queued" ? first.end_ms : created;
     runs.set(record.workflow_id, {
       id: record.workflow_id,
       name: record.name ?? shortId(record.workflow_id),
@@ -77,6 +79,7 @@ export function buildFamily(detail: RunDetail): Map<string, Run> {
       parent: null,
       children: [],
       steps: [],
+      copied: [],
       created,
       began,
       ended: record.completed_at === null ? null : ms(record.completed_at),
@@ -85,7 +88,7 @@ export function buildFamily(detail: RunDetail): Map<string, Run> {
       pieces: [],
     });
   }
-  for (const step of detail.steps) runs.get(step.workflow_id)?.steps.push(step);
+  for (const step of detail.steps) runs.get(step.workflow_id)?.[step.copied ? "copied" : "steps"].push(step);
   for (const run of runs.values()) {
     run.parent = runs.get(run.record.parent_workflow_id ?? "") ?? null;
     run.parent?.children.push(run);
@@ -292,10 +295,10 @@ function waitedTogether(
   return end > start ? { start, end, others } : null;
 }
 
-/** Where a failure began: the first run to fail without another one failing under it. */
-export function firstToFail(root: Run): Run | null {
+/** Runs that failed without another one failing under them, in the order they did. */
+export function failedFirst(root: Run): Run[] {
   const origins = descend(root).filter((r) => r.failed && !r.children.some((c) => c.failed));
-  return origins.sort((a, b) => (a.ended ?? Infinity) - (b.ended ?? Infinity))[0] ?? null;
+  return origins.sort((a, b) => (a.ended ?? Infinity) - (b.ended ?? Infinity));
 }
 
 /** What went wrong, in a line. */

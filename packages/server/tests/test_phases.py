@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dbos_argus.db.rows import StepRow
-from dbos_argus.phases import RunTimes, run_phases, run_shape
+from dbos_argus.phases import RunTimes, is_copied, run_phases, run_shape
 
 T0 = 1_750_000_000_000
 
@@ -51,6 +51,23 @@ def test_queue_then_steps() -> None:
         ("queued", 0, 100),
         ("work", 100, 200),
         ("failed", 200, 900),
+    ]
+
+
+def test_a_step_of_a_fork_is_copied_if_it_was_done_before_the_fork() -> None:
+    before, across = step(1, "load", 100, 200), step(2, "DBOS.sleep", 300, 5_000, wake=5_000)
+    assert [is_copied(s, T0 + 1_000) for s in (before, across)] == [True, False]
+    assert not is_copied(step(3, "send", 100), T0 + 1_000)
+    # Clocks of workers differ. Without a fork that proves nothing.
+    assert not is_copied(before, None)
+
+
+def test_nothing_happened_before_the_run_was_created() -> None:
+    # A fork goes on with a sleep of the run it was forked from.
+    steps = [step(2, "DBOS.sleep", 300, 5_000, wake=5_000), step(3, "send", 5_000, 5_400)]
+    assert phases(done(1_000, 1_000, 5_400), steps) == [
+        ("wait", 1_000, 5_000),
+        ("work", 5_000, 5_400),
     ]
 
 

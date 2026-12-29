@@ -8,7 +8,7 @@
   import RunHead from "$lib/components/run/RunHead.svelte";
   import RunPane from "$lib/components/run/RunPane.svelte";
   import Timeline from "$lib/components/run/Timeline.svelte";
-  import { buildFamily, criticalPath, descend, firstToFail } from "$lib/family";
+  import { buildFamily, criticalPath, descend, failedFirst } from "$lib/family";
   import { runHref, runsHref, type Selection } from "$lib/links";
   import { providePayloads } from "$lib/payloads.svelte";
   import { lanes, laneOf } from "$lib/queues";
@@ -52,7 +52,7 @@
     const run = below.get(search.get("run") ?? "");
     if (!run) {
       // What went wrong is what somebody came for, unless the run got over it.
-      const origin = root && root.record.status !== "SUCCESS" ? firstToFail(root) : null;
+      const origin = root && root.record.status !== "SUCCESS" ? failedFirst(root)[0] : null;
       return { run: origin?.id ?? id, step: null };
     }
     const step = search.get("step");
