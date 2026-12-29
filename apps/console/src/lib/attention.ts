@@ -28,6 +28,7 @@ import {
   shortVersion,
   when,
 } from "./format";
+import { groupBy } from "./group-by";
 import { queuesHref, runHref, runsHref } from "./links";
 import { lanes, type Lane, sinceWhen, whyWaiting } from "./queues";
 import { doing, isFailed, known, waitEnds } from "./runs";
@@ -76,7 +77,7 @@ export function attention(input: Input): Attention[] {
 
 function stuckInQueues(live: Live, now: number): Attention[] {
   const stuck = lanes(live, now).filter((l) => l.stuck);
-  const byCause = Map.groupBy(stuck, (l) =>
+  const byCause = groupBy(stuck, (l) =>
     JSON.stringify([l.queue, l.reason.kind, l.reason.kind === "version" ? l.version : null]),
   );
   return [...byCause.values()].map((group) => stuckInQueue(group, now));
@@ -155,7 +156,7 @@ const SEVERAL: Record<Cause, string> = {
 function troubledRuns(live: Live, now: number): Attention[] {
   const found = live.runs.flatMap((run) => troubledRun(run, live, now) ?? []);
   // Ten of one kind are one problem.
-  return [...Map.groupBy(found, (f) => `${f.cause}:${f.item.workflow}`).values()].map((group) => {
+  return [...groupBy(found, (f) => `${f.cause}:${f.item.workflow}`).values()].map((group) => {
     const [{ item, cause }] = group.sort((a, b) => b.item.score - a.item.score);
     if (group.length === 1) return item;
     const name = nameOf(item.workflow);
@@ -303,7 +304,7 @@ function failures(overview: Overview, now: number): Attention[] {
  * incident, then, and it belongs to the child: of the two, the run created last.
  */
 function withParents(groups: FailureGroup[]): { group: FailureGroup; alongside: string[] }[] {
-  const byError = Map.groupBy(groups, (g) =>
+  const byError = groupBy(groups, (g) =>
     g.message ? `${g.status}\n${g.error_type}\n${g.message}` : `${g.workflow_name}\n${g.status}`,
   );
   return [...byError.values()].map((same) => {
@@ -376,7 +377,7 @@ export function errorInShort(group: Pick<FailureGroup, "error_type" | "message">
 /** Sent to a run that was already done, so nothing will ever read them. */
 function lateMessages(overview: Overview): Attention[] {
   const late = overview.unread.filter((m) => m.completed_ms !== null && m.created_ms > m.completed_ms);
-  const byRun = [...Map.groupBy(late, (m) => m.workflow_id).values()];
+  const byRun = [...groupBy(late, (m) => m.workflow_id).values()];
   if (byRun.length > 3) return [manyLateMessages(late, byRun.length)];
   return byRun.map((messages) => {
     const [run] = messages;

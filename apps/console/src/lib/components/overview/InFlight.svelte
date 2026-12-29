@@ -2,6 +2,7 @@
   import type { Live, LiveRun } from "$lib/api";
   import { clock } from "$lib/clock.svelte";
   import { count, elapsed, shortId } from "$lib/format";
+  import { groupBy } from "$lib/group-by";
   import { runHref, runsHref } from "$lib/links";
   import { doingInFull, isTroubled } from "$lib/runs";
   import Glyph from "../Glyph.svelte";
@@ -18,7 +19,7 @@
       const troubled = isTroubled(run, usual, now);
       return { run, troubled, text: doingInFull(run, usual, now) };
     });
-    const groups = Map.groupBy(described, (d) => `${d.run.name}\n${d.troubled}\n${d.text}`);
+    const groups = groupBy(described, (d) => `${d.run.name}\n${d.troubled}\n${d.text}`);
     return [...groups.values()].map((group) => ({
       ...group[0],
       others: group.length - 1,

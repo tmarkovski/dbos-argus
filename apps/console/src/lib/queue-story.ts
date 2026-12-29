@@ -31,6 +31,7 @@ import {
   shortVersion,
   when,
 } from "./format";
+import { groupBy } from "./group-by";
 import { queuesHref, runHref, workflowHref } from "./links";
 import { type Figure, IN_RANGE, trend } from "./overview";
 import {
@@ -270,7 +271,7 @@ export function queueWord(line: QueueLine): string {
 
 /** The workflows whose runs go through it. */
 export function queueNames(line: QueueLine, activity: Activity, live: Live): string[] {
-  const seen = Map.groupBy(line.past?.runs ?? [], ([, , i]) => activity.names[i]);
+  const seen = groupBy(line.past?.runs ?? [], ([, , i]) => activity.names[i]);
   const names = [...seen].sort((a, b) => b[1].length - a[1].length).map(([name]) => name);
   const now = live.waiting.filter((g) => g.queue_name === line.name).map((g) => g.name);
   return [...new Set([...now, ...line.holders.map((h) => h.name), ...names])].filter((n) => n !== null);

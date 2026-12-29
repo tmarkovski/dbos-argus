@@ -5,6 +5,7 @@
 import type { Overview, PageRun, RunStats, WorkflowPage } from "./api";
 import type { Attention } from "./attention";
 import { count, daysAgo, duration, InWords, inWords, plural, when, wholePercent } from "./format";
+import { groupBy } from "./group-by";
 import { queuesHref, workflowHref } from "./links";
 import { IN_RANGE, trend, type Figure } from "./overview";
 import { isFailed, isQueued, isRunning, isUnfinished } from "./runs";
@@ -128,7 +129,7 @@ function whereTheyStopped({ failures, stats }: WorkflowPage): Words {
         `until DBOS gave up on ${lost === 1 ? "it" : "them"}.`,
     ];
   }
-  const places = [...Map.groupBy(failures, (f) => f.stopped_at)]
+  const places = [...groupBy(failures, (f) => f.stopped_at)]
     .map(([place, runs]) => ({ place, n: runs.length }))
     .sort((a, b) => b.n - a.n);
   const at = (place: string | null): Words =>

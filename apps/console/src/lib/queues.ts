@@ -7,6 +7,7 @@
  */
 import type { Live, QueueLimits, QueueState, WaitingGroup, WaitingRun } from "./api";
 import { count, duration, inWords, shortVersion, when } from "./format";
+import { groupBy } from "./group-by";
 import { inUse, isGone, lastStartOn } from "./versions";
 
 export type Slots = {
@@ -171,7 +172,7 @@ export function lanes(live: Live, now: number): Lane[] {
 
 function eachLane(live: Live, now: number): Lane[] {
   const queues = new Map(live.queues.map((q) => [q.name, q]));
-  const byLane = Map.groupBy(
+  const byLane = groupBy(
     live.waiting.filter((g) => !g.delayed),
     (g) =>
       JSON.stringify([g.queue_name, g.partition, g.version === g.latest_version ? "" : g.version]),

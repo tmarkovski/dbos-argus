@@ -8,6 +8,7 @@ import type { PageRun, Range, TypicalStep, WorkflowPage } from "./api";
 import { timeTicks } from "./field";
 import { DAY, duration, HOUR, shortVersion, when } from "./format";
 import { layOut, offsetLabel, worthFolding, type Axis } from "./folded-axis";
+import { groupBy } from "./group-by";
 import { workflowHref } from "./links";
 import { isFailed, isRunning, isUnfinished } from "./runs";
 import { quantile, ranFor, timeoutInWords } from "./workflow-story";
@@ -357,7 +358,7 @@ export function strips(page: WorkflowPage, width: number, most: number): Strips 
     return 100 * Math.min(1, share);
   };
 
-  const byVersion = Map.groupBy(done, (d) => d.run.version);
+  const byVersion = groupBy(done, (d) => d.run.version);
   const known = page.versions.filter((v) => byVersion.has(v.version)).slice(0, most);
   const shown = known.length > 0 ? known : byVersion.size > 0 ? [null] : [];
   const drawn = shown.map((v): Strip => {

@@ -2,6 +2,7 @@
  * schedules. */
 import type { Activity, Live, LiveRun } from "./api";
 import { HOUR, list, shortId } from "./format";
+import { groupBy } from "./group-by";
 import { queuesHref, runHref, runsHref } from "./links";
 import { waitEnds } from "./runs";
 
@@ -25,7 +26,7 @@ export function upcoming(
   const soon = (ms: number | null): ms is number => ms !== null && ms > now && ms <= now + within;
   const events: Upcoming[] = [];
 
-  const ends = Map.groupBy(live?.runs ?? [], (r) => {
+  const ends = groupBy(live?.runs ?? [], (r) => {
     const at = waitEnds(r);
     const timeout = r.deadline_ms !== null && (at === null || r.deadline_ms <= at);
     const when = timeout ? r.deadline_ms : at;
@@ -41,7 +42,7 @@ export function upcoming(
   for (const group of live?.waiting ?? []) {
     if (!group.delayed) continue;
     const name = group.name ?? "A run";
-    const due = Map.groupBy(
+    const due = groupBy(
       group.runs.filter((r) => soon(r.delay_until_ms)),
       (r) => minuteOf(r.delay_until_ms ?? 0),
     );
@@ -60,7 +61,7 @@ export function upcoming(
   }
 
   // Schedules that fire together, next time only: every ten minutes says it all.
-  const next = Map.groupBy(
+  const next = groupBy(
     (activity?.schedules ?? []).filter((s) => soon(s.next_ms)),
     (s) => JSON.stringify([s.next_ms, s.words ?? s.cron]),
   );

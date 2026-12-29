@@ -1,6 +1,7 @@
 /** Where the cards of a graph go, and the way of the arrows between them. */
 import ELK, { type ElkExtendedEdge, type ElkNode } from "elkjs/lib/elk.bundled.js";
 import type { Arrow, Card, Graph } from "./graph";
+import { groupBy } from "./group-by";
 
 export type Placed = {
   width: number;
@@ -31,7 +32,7 @@ const OPTIONS = {
 const elk = new ELK();
 
 export async function place({ cards, arrows }: Graph): Promise<Placed> {
-  const leaving = Map.groupBy(arrows, (a) => a.from);
+  const leaving = groupBy(arrows, (a) => a.from);
   const out = (await elk.layout({
     id: "graph",
     layoutOptions: OPTIONS,

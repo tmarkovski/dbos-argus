@@ -1,6 +1,7 @@
 /** What stands in the timeline of a run, from top to bottom, and how high. */
 import type { RunEvent, RunMessage, RunStep } from "./api";
 import { ranFor, isPublish, isStart, type Piece, type Run } from "./family";
+import { groupBy } from "./group-by";
 
 type Unplaced = { key: string; depth: number } & (
   | { kind: "run"; run: Run; named: boolean }
@@ -138,7 +139,7 @@ type Child = { kind: "run"; run: Run } | { kind: "more"; key: string; name: stri
  * run up or took longest, and one row for the rest. */
 function pickChildren(run: Run, { held, opened, now }: RowOptions): Child[] {
   const out: Child[] = [];
-  for (const [name, alike] of Map.groupBy(run.children, (c) => c.name)) {
+  for (const [name, alike] of groupBy(run.children, (c) => c.name)) {
     const key = `${run.id}/more/${name}`;
     const room = FEW + (opened[key] ?? 0);
     if (alike.length <= room + 1) {
