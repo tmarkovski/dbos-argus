@@ -32,8 +32,8 @@ EXECUTOR_ID = "metrics-runner"
 
 init_dbos(EXECUTOR_ID, worker_queue="metrics")
 
-# Decorator in `scheduled` registers the scheduled workflows against the DBOS
-# singleton constructed above — this import must come AFTER `DBOS(...)`.
+# Only for the queue's name: `init_dbos` has registered the workflows. Must come
+# AFTER it all the same, as their decorators need the DBOS singleton.
 import scheduled  # noqa: E402
 
 

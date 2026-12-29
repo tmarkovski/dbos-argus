@@ -27,8 +27,6 @@ EXECUTOR_ID = "ops"
 
 init_dbos(EXECUTOR_ID, worker_queue=None)
 
-import workflows  # noqa: E402, F401  — register workflow decorators
-
 
 @click.group()
 def cli() -> None:

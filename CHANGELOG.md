@@ -61,6 +61,10 @@ runs by the call that started them, and shows what a run was doing over time.
   runs page, and each run shows the messages it got.
 - The server depends on `croniter`, to work out when schedules were due.
 
+### Fixed
+- The sample app, and with it the demo image, runs as one application version.
+  The campaigns that its cart sweep starts used to wait forever for a worker.
+
 ## [0.0.43] - 2026-12-19
 
 > **Tested against DBOS 3.9.0.** See `tested_dbos_version` in `GET /version` and `dbos-argus --version`. Argus tracks the latest DBOS schema and does not aim for backward compatibility; the dev fixture now requires `dbos>=3.9.0,<4`. The minimum DBOS schema revision is unchanged (109), so any database that 0.0.41 can read still works.

@@ -61,8 +61,6 @@ def main(ctx: click.Context, queue: str | None, duration: int) -> None:
 def idle() -> None:
     """Launch DBOS without subscribing to any queue. Useful for recovery testing."""
     init_dbos("runner-idle", worker_queue=None)
-    import workflows  # noqa: F401  — register workflow decorators
-
     DBOS.launch()
     register_queues()
     LOG.info("runner idle — no queues subscribed")
@@ -78,8 +76,6 @@ def prepare() -> None:
     on a freshly-created SQLite file.
     """
     init_dbos("runner-prepare", worker_queue=None)
-    import workflows  # noqa: F401  — register workflow decorators
-
     DBOS.launch()
     register_queues()
     LOG.info("prepare done — schema + queues ready")
@@ -89,9 +85,6 @@ def prepare() -> None:
 def _drain(queue: str, duration: int) -> None:
     executor_id = _executor_id_for(queue)
     init_dbos(executor_id, worker_queue=queue)
-
-    import workflows  # noqa: F401  — register workflow decorators
-
     DBOS.launch()
     register_queues()
     LOG.info(

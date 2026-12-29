@@ -264,13 +264,6 @@ def main(once: bool) -> None:
     """Long-running orchestrator that drives the Argus demo."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     init_dbos(EXECUTOR_ID, worker_queue=None)
-
-    # Import workflows BEFORE launching so the simulator's app_version hash
-    # matches the workers'. DBOS only dequeues rows whose app_version matches
-    # the live process — if the imports happen after launch, the hash differs
-    # and enqueued workflows stick in ENQUEUED forever.
-    import workflows  # noqa: F401
-
     DBOS.launch()
     register_queues()
     use_cases = _build_use_cases()
