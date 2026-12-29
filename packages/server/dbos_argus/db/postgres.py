@@ -15,34 +15,52 @@ The schema is `dbos` by default and configurable through
 
 from __future__ import annotations
 
+import math
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal
 
-from sqlalchemy import text
+from sqlalchemy import Row, text
 from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from ..schema_dump import SchemaDump, dump_live_schema
 from ..settings import Settings
-from ..workflow_status import ACTIVE_STATUSES_SQL, ERROR_STATUSES_SQL
+from ..workflow_status import (
+    ACTIVE_STATUSES_SQL,
+    ERROR_STATUSES_SQL,
+    EXECUTING_STATUSES_SQL,
+)
+from . import common
 from .base import ArgusDB
 from .rows import (
     AncestorRow,
     EventRow,
+    InputRow,
+    NameStatsRow,
     NotificationFilters,
     NotificationRow,
     NotificationsRows,
+    OverviewQuery,
+    OverviewRows,
     QueueRow,
     ResultRow,
+    RunBucketRow,
+    RunCellRow,
+    RunPointRow,
+    RunStatsRow,
     ScheduleRow,
     StatsRow,
     StepRow,
+    StreamValueRow,
     ThroughputRow,
+    VersionStatsRow,
     WorkflowDetailRows,
     WorkflowFamilyRow,
     WorkflowFilters,
     WorkflowListRow,
     normalize_json_value,
 )
+from .run_stats import CELL_MAX_MS, CELL_MIN_MS, CELL_ROWS, bucket_starts, sample_every
 
 # The `_*_SQL` constants below are templates: `{schema}` stands for the quoted
 # DBOS system schema and is filled in once, when `PostgresArgusDB` is
@@ -93,6 +111,12 @@ def _build_workflow_sql(
     if filters.queue_name:
         root_conditions.append("queue_name = :queue_name")
         params["queue_name"] = filters.queue_name
+    if filters.name:
+        root_conditions.append("name = :name")
+        params["name"] = filters.name
+    if filters.version:
+        root_conditions.append("application_version = :version")
+        params["version"] = filters.version
     # Scheduled workflow runs use the deterministic id `sched-<schedule_name>-<isoformat>`
     # (or `sched-<func_name>-<isoformat>` from the deprecated decorator path). DBOS does
     # not record an explicit "is scheduled" flag on workflow_status, so filtering by id
@@ -154,6 +178,8 @@ def _build_workflow_sql(
                         ws.queue_name,
                         ws.executor_id,
                         ws.priority,
+                        ws.application_version,
+                        ws.created_at AS created_ms,
                         COALESCE(ws.started_at_epoch_ms, ws.created_at) AS started_ms,
                         ws.updated_at AS updated_ms,
                         ws.completed_at AS completed_ms,
@@ -173,6 +199,8 @@ def _build_workflow_sql(
                         c.queue_name,
                         c.executor_id,
                         c.priority,
+                        c.application_version,
+                        c.created_at,
                         COALESCE(c.started_at_epoch_ms, c.created_at),
                         c.updated_at,
                         c.completed_at,
@@ -190,8 +218,8 @@ def _build_workflow_sql(
                 )
             SELECT
                 t.workflow_uuid, t.parent_workflow_id, t.name, t.status,
-                t.queue_name, t.executor_id, t.priority,
-                t.started_ms, t.updated_ms, t.completed_ms, t.depth,
+                t.queue_name, t.executor_id, t.priority, t.application_version,
+                t.created_ms, t.started_ms, t.updated_ms, t.completed_ms, t.depth,
                 COALESCE(oc.op_count, 0)::bigint AS op_count
             FROM tree t
             LEFT JOIN op_counts oc ON oc.workflow_uuid = t.workflow_uuid
@@ -209,7 +237,8 @@ def _build_workflow_sql(
             WITH chosen AS (
                 SELECT
                     workflow_uuid, parent_workflow_id, name, status, queue_name, executor_id,
-                    priority,
+                    priority, application_version,
+                    created_at AS created_ms,
                     COALESCE(started_at_epoch_ms, created_at) AS started_ms,
                     updated_at AS updated_ms,
                     completed_at AS completed_ms
@@ -226,8 +255,8 @@ def _build_workflow_sql(
             )
             SELECT
                 c.workflow_uuid, c.parent_workflow_id, c.name, c.status,
-                c.queue_name, c.executor_id, c.priority,
-                c.started_ms, c.updated_ms, c.completed_ms,
+                c.queue_name, c.executor_id, c.priority, c.application_version,
+                c.created_ms, c.started_ms, c.updated_ms, c.completed_ms,
                 0 AS depth,
                 COALESCE(oc.op_count, 0)::bigint AS op_count
             FROM chosen c
@@ -268,8 +297,22 @@ _FAMILY_SQL = """
                 ws.attributes,
                 ws.recovery_attempts,
                 ws.workflow_timeout_ms,
+                ws.workflow_deadline_epoch_ms AS deadline_ms,
+                ws.delay_until_epoch_ms AS delay_until_ms,
+                ws.application_version,
+                ws.priority,
+                ws.deduplication_id,
+                ws.queue_partition_key,
+                ws.forked_from,
+                ws.authenticated_user,
+                ws.assumed_role,
+                ws.class_name,
+                ws.config_name,
+                COALESCE(wi.inputs, ws.inputs) IS NOT NULL AS has_input,
                 COALESCE(wo.output, ws.output) IS NOT NULL AS has_output,
                 COALESCE(wo.error, ws.error) IS NOT NULL AS has_error,
+                ws.created_at AS created_ms,
+                ws.started_at_epoch_ms AS dispatched_ms,
                 COALESCE(ws.started_at_epoch_ms, ws.created_at) AS started_ms,
                 ws.updated_at AS updated_ms,
                 ws.completed_at AS completed_ms,
@@ -277,6 +320,7 @@ _FAMILY_SQL = """
                 ARRAY[COALESCE(ws.started_at_epoch_ms, ws.created_at)] AS sort_path
             FROM {schema}.workflow_status ws
             JOIN root r ON ws.workflow_uuid = r.workflow_uuid
+            LEFT JOIN {schema}.workflow_input wi ON wi.workflow_uuid = ws.workflow_uuid
             LEFT JOIN {schema}.workflow_output wo ON wo.workflow_uuid = ws.workflow_uuid
 
             UNION ALL
@@ -292,8 +336,22 @@ _FAMILY_SQL = """
                 c.attributes,
                 c.recovery_attempts,
                 c.workflow_timeout_ms,
+                c.workflow_deadline_epoch_ms,
+                c.delay_until_epoch_ms,
+                c.application_version,
+                c.priority,
+                c.deduplication_id,
+                c.queue_partition_key,
+                c.forked_from,
+                c.authenticated_user,
+                c.assumed_role,
+                c.class_name,
+                c.config_name,
+                COALESCE(ci.inputs, c.inputs) IS NOT NULL,
                 COALESCE(co.output, c.output) IS NOT NULL,
                 COALESCE(co.error, c.error) IS NOT NULL,
+                c.created_at,
+                c.started_at_epoch_ms,
                 COALESCE(c.started_at_epoch_ms, c.created_at),
                 c.updated_at,
                 c.completed_at,
@@ -301,12 +359,16 @@ _FAMILY_SQL = """
                 t.sort_path || COALESCE(c.started_at_epoch_ms, c.created_at)
             FROM {schema}.workflow_status c
             JOIN tree t ON c.parent_workflow_id = t.workflow_uuid
+            LEFT JOIN {schema}.workflow_input ci ON ci.workflow_uuid = c.workflow_uuid
             LEFT JOIN {schema}.workflow_output co ON co.workflow_uuid = c.workflow_uuid
         )
     SELECT
         workflow_uuid, parent_workflow_id, name, status, queue_name, executor_id,
         schedule_name, attributes, recovery_attempts, workflow_timeout_ms,
-        has_output, has_error, started_ms, updated_ms, completed_ms, depth
+        deadline_ms, delay_until_ms, application_version, priority, deduplication_id,
+        queue_partition_key, forked_from, authenticated_user, assumed_role, class_name,
+        config_name, has_input, has_output, has_error, created_ms, dispatched_ms,
+        started_ms, updated_ms, completed_ms, depth
     FROM tree
     ORDER BY sort_path ASC
 """
@@ -419,20 +481,31 @@ _QUEUES_SQL = """
         q.queue_id, q.name, q.concurrency, q.worker_concurrency,
         q.rate_limit_max, q.rate_limit_period_sec,
         q.priority_enabled, q.partition_queue, q.polling_interval_sec,
+        q.partition_concurrency, q.partition_worker_concurrency,
+        q.partition_rate_limit_max, q.partition_rate_limit_period_sec,
         q.created_at, q.updated_at,
         COALESCE(c.enqueued, 0)::bigint AS enqueued,
-        COALESCE(c.running, 0)::bigint AS running
+        COALESCE(c.running, 0)::bigint AS running,
+        COALESCE(d.delayed, 0)::bigint AS delayed,
+        c.oldest_enqueued_ms
     FROM {schema}.queues q
     LEFT JOIN (
         SELECT
             queue_name,
             COUNT(*) FILTER (WHERE status = 'ENQUEUED') AS enqueued,
-            COUNT(*) FILTER (WHERE status = 'PENDING') AS running
+            COUNT(*) FILTER (WHERE status = 'PENDING') AS running,
+            MIN(created_at) FILTER (WHERE status = 'ENQUEUED') AS oldest_enqueued_ms
         FROM {schema}.workflow_status
         WHERE queue_name IS NOT NULL
           AND status IN ('ENQUEUED', 'PENDING')
         GROUP BY queue_name
     ) c ON c.queue_name = q.name
+    LEFT JOIN (
+        SELECT queue_name, COUNT(*) AS delayed
+        FROM {schema}.workflow_status
+        WHERE status = 'DELAYED'
+        GROUP BY queue_name
+    ) d ON d.queue_name = q.name
     ORDER BY q.name ASC
 """
 
@@ -470,6 +543,68 @@ _NOTIFICATION_ANCESTORS_SQL = """
 """
 
 
+# One row per run in a window, reduced to what the overview aggregates. The
+# `IS NOT NULL` guards matter: GREATEST ignores nulls, so without them a run
+# that never finished would count as taking 0 ms.
+_RUNS_SQL = f"""
+    SELECT
+        ws.workflow_uuid, ws.name, ws.status, ws.application_version, ws.application_name,
+        ws.created_at,
+        CASE
+            WHEN ws.status = 'SUCCESS' THEN 'succeeded'
+            WHEN ws.status IN {ERROR_STATUSES_SQL} THEN 'failed'
+            WHEN ws.status IN {ACTIVE_STATUSES_SQL} THEN 'active'
+            ELSE 'cancelled'
+        END AS outcome,
+        COALESCE(ws.recovery_attempts, 0) > 1 AS restarted,
+        CASE WHEN ws.completed_at IS NOT NULL THEN
+            GREATEST(ws.completed_at - COALESCE(ws.started_at_epoch_ms, ws.created_at), 0)
+        END AS duration_ms,
+        CASE
+            WHEN ws.queue_name IS NOT NULL
+                AND ws.started_at_epoch_ms IS NOT NULL
+                AND COALESCE(ws.recovery_attempts, 0) <= 1
+            THEN GREATEST(
+                ws.started_at_epoch_ms
+                    - GREATEST(ws.created_at, COALESCE(ws.delay_until_epoch_ms, 0)),
+                0
+            )
+        END AS wait_ms
+    FROM {{schema}}.workflow_status ws
+    WHERE ws.created_at >= :from_ms AND ws.created_at < :until_ms
+"""
+
+
+# Aggregates over `_RUNS_SQL` that map onto `RunStatsRow`.
+_RUN_STATS_COLUMNS = """
+    COUNT(*) AS started,
+    COUNT(*) FILTER (WHERE outcome = 'succeeded') AS succeeded,
+    COUNT(*) FILTER (WHERE outcome = 'failed') AS failed,
+    COUNT(*) FILTER (WHERE outcome = 'cancelled') AS cancelled,
+    COUNT(*) FILTER (WHERE outcome = 'active') AS active,
+    COUNT(*) FILTER (WHERE restarted) AS restarted,
+    percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms)
+        FILTER (WHERE outcome = 'succeeded') AS duration_p50_ms,
+    percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)
+        FILTER (WHERE outcome = 'succeeded') AS duration_p95_ms,
+    percentile_cont(0.95) WITHIN GROUP (ORDER BY wait_ms) AS wait_p95_ms
+"""
+
+
+def _to_run_stats(r) -> RunStatsRow:
+    return RunStatsRow(
+        started=r.started,
+        succeeded=r.succeeded,
+        failed=r.failed,
+        cancelled=r.cancelled,
+        active=r.active,
+        restarted=r.restarted,
+        duration_p50_ms=r.duration_p50_ms,
+        duration_p95_ms=r.duration_p95_ms,
+        wait_p95_ms=r.wait_p95_ms,
+    )
+
+
 _EMPTY_STATS = StatsRow(
     total=0,
     in_flight=0,
@@ -493,6 +628,8 @@ class PostgresArgusDB(ArgusDB):
         # interpolated. It comes from config (never from a request) and
         # `Settings` has already validated it as a plain identifier.
         self._schema = settings.quoted_dbos_system_schema
+        self._prefix = f"{self._schema}."
+        self._runs_sql = _RUNS_SQL.format(schema=self._schema)
         self._family_sql = _FAMILY_SQL.format(schema=self._schema)
         self._steps_sql = _STEPS_SQL.format(schema=self._schema)
         self._events_sql = _EVENTS_SQL.format(schema=self._schema)
@@ -510,6 +647,13 @@ class PostgresArgusDB(ArgusDB):
     @property
     def dialect(self) -> Literal["postgres", "sqlite"]:
         return "postgres"
+
+    async def read[T](self, query: Callable[..., Awaitable[T]], *args: object, missing: T) -> T:
+        try:
+            async with self.engine.connect() as conn:
+                return await query(conn, self._prefix, *args)
+        except ProgrammingError:
+            return missing
 
     async def healthcheck(self) -> None:
         async with self.engine.connect() as conn:
@@ -568,6 +712,8 @@ class PostgresArgusDB(ArgusDB):
                 queue_name=r.queue_name,
                 executor_id=r.executor_id,
                 priority=r.priority,
+                application_version=r.application_version,
+                created_ms=r.created_ms,
                 started_ms=r.started_ms,
                 updated_ms=r.updated_ms,
                 completed_ms=r.completed_ms,
@@ -590,6 +736,8 @@ class PostgresArgusDB(ArgusDB):
                 event_rows = (
                     await conn.execute(text(self._events_sql), {"workflow_ids": family_ids})
                 ).fetchall()
+                streams = await common.read_streams(conn, self._prefix, family_ids)
+                forks = await common.read_forks(conn, self._prefix, family_ids)
         except ProgrammingError:
             return WorkflowDetailRows(family=[], steps=[], events=[])
 
@@ -605,8 +753,22 @@ class PostgresArgusDB(ArgusDB):
                 attributes=normalize_json_value(r.attributes),
                 recovery_attempts=r.recovery_attempts,
                 workflow_timeout_ms=r.workflow_timeout_ms,
+                deadline_ms=r.deadline_ms,
+                delay_until_ms=r.delay_until_ms,
+                application_version=r.application_version,
+                priority=r.priority,
+                deduplication_id=r.deduplication_id,
+                queue_partition_key=r.queue_partition_key,
+                forked_from=r.forked_from,
+                authenticated_user=r.authenticated_user,
+                assumed_role=r.assumed_role,
+                class_name=r.class_name,
+                config_name=r.config_name,
+                has_input=r.has_input,
                 has_output=r.has_output,
                 has_error=r.has_error,
+                created_ms=r.created_ms,
+                dispatched_ms=r.dispatched_ms,
                 started_ms=r.started_ms,
                 updated_ms=r.updated_ms,
                 completed_ms=r.completed_ms,
@@ -642,7 +804,9 @@ class PostgresArgusDB(ArgusDB):
             )
             for e in event_rows
         ]
-        return WorkflowDetailRows(family=family, steps=steps, events=events)
+        return WorkflowDetailRows(
+            family=family, steps=steps, events=events, streams=streams, forks=forks
+        )
 
     async def get_workflow_result(self, workflow_id: str) -> ResultRow | None:
         try:
@@ -672,6 +836,232 @@ class PostgresArgusDB(ArgusDB):
         if row is None:
             return None
         return ResultRow(output=row.output, error=row.error, serialization=row.serialization)
+
+    async def get_workflow_input(self, workflow_id: str) -> InputRow | None:
+        try:
+            async with self.engine.connect() as conn:
+                return await common.read_workflow_input(conn, self._prefix, workflow_id)
+        except ProgrammingError:
+            return None
+
+    async def list_stream_values(
+        self, workflow_id: str, key: str, limit: int
+    ) -> list[StreamValueRow]:
+        try:
+            async with self.engine.connect() as conn:
+                return await common.read_stream_values(conn, self._prefix, workflow_id, key, limit)
+        except ProgrammingError:
+            return []
+
+    async def get_overview(self, query: OverviewQuery) -> OverviewRows:
+        try:
+            async with self.engine.connect() as conn:
+                return await self._get_overview(conn, query)
+        except ProgrammingError:
+            empty = RunStatsRow()
+            return OverviewRows(
+                current=empty,
+                previous=empty,
+                slices=[empty] * query.slices,
+                buckets=[RunBucketRow(ts, 0, 0, 0, 0) for ts in bucket_starts(query)],
+                names=[],
+                versions=[],
+                points=[],
+                failure_sample=1,
+                cells=[],
+                failures=[],
+                application_versions=[],
+            )
+
+    async def _get_overview(self, conn: AsyncConnection, query: OverviewQuery) -> OverviewRows:
+        window = {"from_ms": query.since_ms, "until_ms": query.until_ms}
+        slicing = {"since_ms": query.since_ms, "slice_ms": query.slice_ms}
+
+        async def over_runs(sql: str, params: dict[str, object]) -> Sequence[Row]:
+            stmt = text(f"WITH runs AS ({self._runs_sql}) {sql}")
+            return (await conn.execute(stmt, params)).fetchall()
+
+        periods = {
+            r.is_current: _to_run_stats(r)
+            for r in await over_runs(
+                f"""
+                SELECT created_at >= :since_ms AS is_current, {_RUN_STATS_COLUMNS}
+                FROM runs GROUP BY 1
+                """,
+                {
+                    "from_ms": query.previous_since_ms,
+                    "until_ms": query.until_ms,
+                    "since_ms": query.since_ms,
+                },
+            )
+        }
+        current = periods.get(True, RunStatsRow())
+
+        slices = {
+            r.slice: _to_run_stats(r)
+            for r in await over_runs(
+                f"""
+                SELECT (created_at - :since_ms) / :slice_ms AS slice, {_RUN_STATS_COLUMNS}
+                FROM runs GROUP BY 1
+                """,
+                window | slicing,
+            )
+        }
+
+        buckets = {
+            r.ts_ms: r
+            for r in await over_runs(
+                """
+                SELECT
+                    created_at / :bucket_ms * :bucket_ms AS ts_ms,
+                    COUNT(*) FILTER (WHERE outcome = 'succeeded') AS succeeded,
+                    COUNT(*) FILTER (WHERE outcome = 'failed') AS failed,
+                    COUNT(*) FILTER (WHERE outcome = 'cancelled') AS cancelled,
+                    COUNT(*) FILTER (WHERE outcome = 'active') AS active
+                FROM runs GROUP BY 1
+                """,
+                window | {"bucket_ms": query.bucket_ms},
+            )
+        }
+
+        # The C collation matches the byte order the SQLite adapter sorts by.
+        names = await over_runs(
+            f"""
+            SELECT
+                name, {_RUN_STATS_COLUMNS},
+                MAX(created_at) AS last_started_ms,
+                MAX(created_at) FILTER (WHERE outcome = 'failed') AS last_failed_ms
+            FROM runs
+            GROUP BY name
+            ORDER BY COUNT(*) DESC, COALESCE(name, '') COLLATE "C"
+            LIMIT :max_names
+            """,
+            window | {"max_names": query.max_names},
+        )
+        started_trend: dict[str | None, list[int]] = {r.name: [0] * query.slices for r in names}
+        failed_trend: dict[str | None, list[int]] = {r.name: [0] * query.slices for r in names}
+        for r in await over_runs(
+            """
+            SELECT
+                name,
+                (created_at - :since_ms) / :slice_ms AS slice,
+                COUNT(*) AS started,
+                COUNT(*) FILTER (WHERE outcome = 'failed') AS failed
+            FROM runs GROUP BY 1, 2
+            """,
+            window | slicing,
+        ):
+            if r.name in started_trend:
+                started_trend[r.name][r.slice] = r.started
+                failed_trend[r.name][r.slice] = r.failed
+
+        versions = await over_runs(
+            """
+            SELECT
+                application_version, application_name,
+                COUNT(*) AS started,
+                COUNT(*) FILTER (WHERE outcome = 'failed') AS failed,
+                COUNT(*) FILTER (WHERE outcome = 'active') AS active
+            FROM runs GROUP BY 1, 2
+            """,
+            window,
+        )
+
+        one_by_one = current.succeeded + current.cancelled <= query.max_points
+        failure_sample = sample_every(current.failed, query.max_points)
+        points = await over_runs(
+            f"""
+            SELECT
+                workflow_uuid, name, status, created_at,
+                CASE WHEN outcome <> 'active' THEN duration_ms END AS duration_ms
+            FROM (
+                SELECT *, ROW_NUMBER() OVER (
+                    PARTITION BY outcome ORDER BY created_at, workflow_uuid COLLATE "C"
+                ) AS place
+                FROM runs
+            ) numbered
+            WHERE status IN {EXECUTING_STATUSES_SQL}
+                OR (outcome = 'failed' AND place % :failure_sample = 0)
+                OR (outcome IN ('succeeded', 'cancelled') AND :one_by_one)
+            ORDER BY created_at, workflow_uuid COLLATE "C"
+            """,
+            window | {"failure_sample": failure_sample, "one_by_one": one_by_one},
+        )
+        cells = (
+            []
+            if one_by_one
+            else await over_runs(
+                """
+                SELECT
+                    (created_at - :since_ms) / :bucket_ms AS bucket,
+                    LEAST(
+                        :last_row,
+                        FLOOR(LN(GREATEST(:min_ms, duration_ms)::float8 / :min_ms) * :rows_per_ln)
+                    )::int AS row,
+                    name,
+                    COUNT(*) AS n
+                FROM runs
+                WHERE outcome IN ('succeeded', 'cancelled') AND duration_ms IS NOT NULL
+                GROUP BY 1, 2, name
+                ORDER BY 1, 2, COALESCE(name, '') COLLATE "C"
+                """,
+                window
+                | {
+                    "since_ms": query.since_ms,
+                    "bucket_ms": query.bucket_ms,
+                    "last_row": CELL_ROWS - 1,
+                    "min_ms": CELL_MIN_MS,
+                    "rows_per_ln": CELL_ROWS / math.log(CELL_MAX_MS / CELL_MIN_MS),
+                },
+            )
+        )
+
+        return OverviewRows(
+            current=current,
+            previous=periods.get(False, RunStatsRow()),
+            slices=[slices.get(i, RunStatsRow()) for i in range(query.slices)],
+            buckets=[
+                RunBucketRow(ts, b.succeeded, b.failed, b.cancelled, b.active)
+                if (b := buckets.get(ts))
+                else RunBucketRow(ts, 0, 0, 0, 0)
+                for ts in bucket_starts(query)
+            ],
+            names=[
+                NameStatsRow(
+                    name=r.name,
+                    stats=_to_run_stats(r),
+                    last_started_ms=r.last_started_ms,
+                    last_failed_ms=r.last_failed_ms,
+                    started_trend=started_trend[r.name],
+                    failed_trend=failed_trend[r.name],
+                )
+                for r in names
+            ],
+            versions=[
+                VersionStatsRow(
+                    version=r.application_version,
+                    application_name=r.application_name,
+                    started=r.started,
+                    failed=r.failed,
+                    active=r.active,
+                )
+                for r in versions
+            ],
+            points=[
+                RunPointRow(
+                    workflow_uuid=r.workflow_uuid,
+                    name=r.name,
+                    status=r.status,
+                    created_ms=r.created_at,
+                    duration_ms=r.duration_ms,
+                )
+                for r in points
+            ],
+            failure_sample=failure_sample,
+            cells=[RunCellRow(int(c.bucket), c.row, c.name, c.n) for c in cells],
+            failures=await common.read_failures(conn, self._prefix, query),
+            application_versions=await common.read_application_versions(conn, self._prefix),
+        )
 
     async def get_stats(self, since_ms: int) -> StatsRow:
         try:
@@ -770,6 +1160,7 @@ class PostgresArgusDB(ArgusDB):
         try:
             async with self.engine.connect() as conn:
                 rows = (await conn.execute(text(self._queues_sql))).fetchall()
+                partitions = await common.read_queue_partitions(conn, self._prefix)
         except ProgrammingError:
             return []
         return [
@@ -787,6 +1178,13 @@ class PostgresArgusDB(ArgusDB):
                 updated_at_epoch_ms=r.updated_at,
                 enqueued=r.enqueued,
                 running=r.running,
+                delayed=r.delayed,
+                oldest_enqueued_ms=r.oldest_enqueued_ms,
+                partition_concurrency=r.partition_concurrency,
+                partition_worker_concurrency=r.partition_worker_concurrency,
+                partition_rate_limit_max=r.partition_rate_limit_max,
+                partition_rate_limit_period_sec=r.partition_rate_limit_period_sec,
+                partitions=partitions.get(r.name, []),
             )
             for r in rows
         ]
@@ -955,3 +1353,17 @@ class PostgresArgusDB(ArgusDB):
         if row is None:
             return ("empty",)
         return (row.count_all, row.max_created)
+
+    async def overview_cursor(self) -> tuple:
+        try:
+            async with self.engine.connect() as conn:
+                return await common.read_overview_cursor(conn, self._prefix)
+        except ProgrammingError:
+            return ("empty",)
+
+    async def live_cursor(self) -> tuple:
+        try:
+            async with self.engine.connect() as conn:
+                return await common.read_live_cursor(conn, self._prefix)
+        except ProgrammingError:
+            return ("empty",)

@@ -9,7 +9,7 @@ index.html with a 200, which the console then failed to parse as JSON.
 from __future__ import annotations
 
 import pytest
-from dbos_argus.db.rows import ResultRow
+from dbos_argus.db.rows import InputRow, ResultRow, StreamValueRow
 from dbos_argus.main import app
 from fastapi.testclient import TestClient
 
@@ -77,3 +77,26 @@ def test_workflow_detail_accepts_encoded_slashes(monkeypatch: pytest.MonkeyPatch
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("application/json")
     assert captured["workflow_id"] == SLASHED_ID
+
+
+def test_input_and_streams_accept_encoded_slashes(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: list[tuple[object, ...]] = []
+
+    async def get_workflow_input(workflow_id: str) -> InputRow:
+        captured.append((workflow_id,))
+        return InputRow(inputs='["a"]', serialization="json")
+
+    async def list_stream_values(workflow_id: str, key: str, limit: int) -> list[StreamValueRow]:
+        captured.append((workflow_id, key, limit))
+        return [StreamValueRow(0, '"hi"', "json", 3, None)]
+
+    monkeypatch.setattr("dbos_argus.main.db.get_workflow_input", get_workflow_input)
+    monkeypatch.setattr("dbos_argus.main.db.list_stream_values", list_stream_values)
+
+    with TestClient(app) as client:
+        inputs = client.get(f"/api/workflows/{ENCODED_ID}/input")
+        stream = client.get(f"/api/workflows/{ENCODED_ID}/streams?key=a%2Fb&limit=5")
+
+    assert inputs.json()["input_decoded"] == '[\n  "a"\n]'
+    assert stream.json()["values"][0]["value_decoded"] == '"hi"'
+    assert captured == [(SLASHED_ID,), (SLASHED_ID, "a/b", 5)]

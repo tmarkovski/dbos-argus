@@ -1,415 +1,197 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
-  import { slide } from "svelte/transition";
-  import ActivityIcon from "@lucide/svelte/icons/activity";
-  import AlertTriangleIcon from "@lucide/svelte/icons/triangle-alert";
-  import BellIcon from "@lucide/svelte/icons/bell";
-  import CalendarClockIcon from "@lucide/svelte/icons/calendar-clock";
-  import DatabaseIcon from "@lucide/svelte/icons/database";
-  import LayersIcon from "@lucide/svelte/icons/layers";
-  import ListTodoIcon from "@lucide/svelte/icons/list-todo";
-  import ArrowRightIcon from "@lucide/svelte/icons/arrow-right";
-  import { breadcrumb } from "$lib/breadcrumb.svelte";
-  import { formatStatus, statusBadgeClass, type Workflow } from "$lib/workflow-tree";
-  import { ACTIVE_STATUSES } from "$lib/workflow-status";
-  import { formatRelative } from "$lib/format";
-  import {
-    diagnosticsIssueSummary,
-    getConnectionIndicatorState,
-  } from "$lib/connection-diagnostics";
-  import { connectionState } from "$lib/connection-state.svelte";
-  import { statsState } from "$lib/stats.svelte";
-  import * as Card from "$lib/components/ui/card/index.js";
-  import * as Table from "$lib/components/ui/table/index.js";
-  import { Badge } from "$lib/components/ui/badge/index.js";
-  import WorkflowThroughputChart from "$lib/components/WorkflowThroughputChart.svelte";
-  import { realtimeClient, type SubscriptionHandle } from "$lib/realtime";
+  import { goto } from "$app/navigation";
+  import { page } from "$app/state";
+  import type { Activity, Live, Overview } from "$lib/api";
+  import { attention, calm, type Attention } from "$lib/attention";
+  import { clock } from "$lib/clock.svelte";
+  import AttentionList from "$lib/components/overview/AttentionList.svelte";
+  import InFlight from "$lib/components/overview/InFlight.svelte";
+  import NextHour from "$lib/components/overview/NextHour.svelte";
+  import QueueList from "$lib/components/overview/QueueList.svelte";
+  import RunField from "$lib/components/overview/RunField.svelte";
+  import RunningVersion from "$lib/components/overview/RunningVersion.svelte";
+  import VersionList from "$lib/components/overview/VersionList.svelte";
+  import Loading from "$lib/components/Loading.svelte";
+  import Page from "$lib/components/Page.svelte";
+  import RangeControl, { RANGE_LABELS } from "$lib/components/RangeControl.svelte";
+  import Section from "$lib/components/Section.svelte";
+  import Stat from "$lib/components/Stat.svelte";
+  import WorkflowTable from "$lib/components/WorkflowTable.svelte";
+  import { count, InWords } from "$lib/format";
+  import { nowHref, overviewHref, parseRange, queuesHref, runsHref, workflowsHref } from "$lib/links";
+  import { figures, IN_RANGE } from "$lib/overview";
+  import { overviewRange } from "$lib/overview-range.svelte";
+  import { useChannel } from "$lib/realtime";
+  import { routeUrl } from "$lib/route-url";
+  import { upcoming } from "$lib/upcoming";
 
-  type QueueSummary = {
-    queue_id: string;
-    name: string;
-    enqueued: number;
-    running: number;
-  };
-
-  let recents = $state<Workflow[] | null>(null);
-  let queues = $state<QueueSummary[] | null>(null);
-  let error = $state<string | null>(null);
-  let recentsHandle: SubscriptionHandle | null = null;
-  let queuesHandle: SubscriptionHandle | null = null;
-
-  const stats = $derived(statsState.data);
-
-  const topQueues = $derived.by(() => {
-    if (!queues) return [] as QueueSummary[];
-    return [...queues]
-      .sort((a, b) => b.enqueued + b.running - (a.enqueued + a.running))
-      .slice(0, 3);
-  });
-
+  const asked = $derived(routeUrl(page.url).searchParams.get("range"));
+  const range = $derived(parseRange(asked, overviewRange.current));
+  // The address always ends up naming the range, so that the back button undoes
+  // a choice instead of landing on the remembered one.
   $effect(() => {
-    breadcrumb.items = [{ label: "Dashboard", icon: "home" }];
-    return () => {
-      breadcrumb.items = [];
-    };
+    if (asked === range) overviewRange.current = range;
+    else void goto(overviewHref(range), { replaceState: true, noScroll: true, keepFocus: true });
   });
+  const overviewChannel = useChannel<Overview>("overview", () => ({ range }));
+  const liveChannel = useChannel<Live>("live");
+  const activityChannel = useChannel<Activity>("activity", () => ({ range: "24h" }));
 
-  function applyRecents(data: unknown): void {
-    if (!Array.isArray(data)) return;
-    recents = data as Workflow[];
-    // Only clear the local error; the layout-level statsState may still
-    // have its own error which we surface below.
-    error = statsState.error;
+  const overview = $derived(overviewChannel.data);
+  const live = $derived(liveChannel.data);
+  const input = $derived({ overview, live, activity: activityChannel.data, now: clock.now });
+  const items = $derived(attention(input));
+  const headline = $derived(items.at(0) ?? null);
+  const rest = $derived(items.slice(1));
+  const quiet = $derived(calm(input, IN_RANGE[overview?.range ?? range]));
+
+  const WORKFLOWS = 12;
+  const VERSIONS = 3;
+
+  // What the plot points out: a workflow, and which item asked for it if one did.
+  let focus = $state<{ workflow: string; item: string | null } | null>(null);
+  let plot = $state<HTMLElement>();
+
+  function pick(workflow: string, item: string | null) {
+    const again = focus?.workflow === workflow && focus.item === item;
+    focus = again ? null : { workflow, item };
+    // Bring the plot back into view, except where that would take away what was
+    // just opened.
+    if (!again && window.matchMedia("(min-width: 768px)").matches) {
+      const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      plot?.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+    }
   }
+  const pickItem = (item: Attention) => item.workflow !== null && pick(item.workflow, item.id);
 
-  function applyQueues(data: unknown): void {
-    if (!Array.isArray(data)) return;
-    queues = data as QueueSummary[];
-  }
-
-  onMount(() => {
-    recentsHandle = realtimeClient.subscribe(
-      "workflows",
-      { limit: 8, grouped: false },
-      {
-        onSnapshot: applyRecents,
-        onUpdate: applyRecents,
-        onError: (_code, message) => {
-          error = message;
-        },
-      },
-    );
-    queuesHandle = realtimeClient.subscribe("queues", undefined, {
-      onSnapshot: applyQueues,
-      onUpdate: applyQueues,
-    });
-  });
-
-  onDestroy(() => {
-    recentsHandle?.dispose();
-    queuesHandle?.dispose();
-  });
-
-  // Same set the server counts as in flight (ACTIVE_STATUSES).
-  const inFlightHref = `#/workflows/?${ACTIVE_STATUSES.map((s) => `status=${s}`).join("&")}`;
-  const enqueuedHref = "#/workflows/?status=ENQUEUED";
-  const failedHref = "#/workflows/?status=ERROR&status=MAX_RECOVERY_ATTEMPTS_EXCEEDED";
-
-  const connectionIndicatorState = $derived(
-    getConnectionIndicatorState({
-      fetchError: connectionState.fetchError,
-      health: connectionState.health,
-      diagnostics: connectionState.diagnostics,
-    }),
-  );
-
-  // Hold the banner for two ticks of the 1s connectionState refresh — by
-  // then the WS has had time to land its first health snapshot or to
-  // surface a real fetchError, so we don't flash a red banner during the
-  // normal handshake on a fresh page load.
-  const ALERT_GRACE_MS = 2000;
-  let alertReady = $state(false);
-
-  $effect(() => {
-    if (connectionIndicatorState === "connected") {
-      alertReady = false;
-      return;
-    }
-    const t = setTimeout(() => {
-      alertReady = true;
-    }, ALERT_GRACE_MS);
-    return () => clearTimeout(t);
-  });
-
-  const connectionAlert = $derived.by(() => {
-    if (!alertReady) return null;
-
-    if (connectionIndicatorState === "disconnected") {
-      const detail =
-        connectionState.fetchError ?? connectionState.health?.database_error ?? null;
-      return {
-        tone: "error" as const,
-        title: "Database disconnected",
-        detail: detail ?? "Argus can't reach the DBOS database.",
-      };
-    }
-    if (connectionIndicatorState === "issues") {
-      return {
-        tone: "warning" as const,
-        title: "Schema mismatch",
-        detail:
-          diagnosticsIssueSummary(connectionState.diagnostics) ??
-          "The DBOS schema doesn't match what Argus expects.",
-      };
-    }
-    return null;
-  });
+  let list = $state<HTMLElement>();
 </script>
 
-<div class="@container/main flex flex-col gap-4 p-4 pt-0 md:gap-5 md:p-5 md:pt-0">
-  {#if connectionAlert}
-    <button
-      type="button"
-      onclick={() => connectionState.open()}
-      transition:slide={{ duration: 220 }}
-      class="flex w-full items-center gap-3 rounded-lg border p-4 text-left text-sm transition-colors {connectionAlert.tone ===
-      'error'
-        ? 'border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15'
-        : 'border-status-warning/40 bg-status-warning/10 text-status-warning hover:bg-status-warning/15'}"
-    >
-      {#if connectionAlert.tone === "error"}
-        <DatabaseIcon class="size-5 flex-none" />
-      {:else}
-        <AlertTriangleIcon class="size-5 flex-none" />
-      {/if}
-      <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span class="font-semibold">{connectionAlert.title}</span>
-        <span class="truncate opacity-80" title={connectionAlert.detail}>
-          {connectionAlert.detail}
-        </span>
+<Page title="Overview">
+  {#if !overview || !live}
+    <Loading error={overviewChannel.error ?? liveChannel.error} />
+  {:else}
+    <div class="flex flex-wrap justify-between gap-x-[72px] gap-y-8">
+      <div class="max-w-[600px] min-w-0 flex-[1_1_440px]">
+        <RunningVersion {live} />
+        <h1
+          class="text-[34px]/[38px] font-semibold tracking-[-.028em] text-balance wrap-anywhere sm:text-[42px]/[46px]"
+        >
+          {headline?.title ?? quiet.title}
+        </h1>
+        <p class="text-ink-2 mt-3.5 text-base/[25px] text-pretty wrap-anywhere">
+          {headline?.explanation ?? quiet.explanation}
+        </p>
+        {#if headline}
+          <div class="mt-[22px] flex flex-wrap items-center gap-x-6 gap-y-3">
+            <a
+              href={headline.action.href}
+              class="bg-ink text-canvas flex h-11 items-center rounded-[9px] px-[18px] font-medium hover:no-underline"
+            >
+              {headline.action.label}
+            </a>
+            {#if rest.length > 0}
+              <button
+                type="button"
+                onclick={() => list?.scrollIntoView({ block: "start" })}
+                class="text-ink-2 leading-[44px] hover:underline hover:underline-offset-3"
+              >
+                {InWords(rest.length)} more {rest.length === 1 ? "thing" : "things"} to look at
+              </button>
+            {/if}
+          </div>
+        {/if}
       </div>
-      <span class="text-xs font-medium opacity-80 hover:underline">View details</span>
-    </button>
-  {/if}
+      <div class="max-w-[760px] min-w-0 flex-[1_1_560px]">
+        <div class="mb-[30px] flex sm:justify-end">
+          <RangeControl {range} href={overviewHref} now={nowHref} />
+        </div>
+        <div class="flex flex-wrap gap-x-7 gap-y-6">
+          {#each figures(overview) as figure (figure.label)}<Stat {...figure} />{/each}
+        </div>
+      </div>
+    </div>
 
-  {#if error && connectionIndicatorState === "connected"}
     <div
-      class="border-destructive/30 bg-destructive/5 text-destructive rounded-md border p-3 text-sm"
+      bind:this={plot}
+      class="mt-11 transition-opacity {overviewChannel.stale ? 'opacity-50' : ''}"
+      aria-busy={overviewChannel.stale}
     >
-      {error}
+      <RunField {overview} focus={focus?.workflow ?? null} clear={() => (focus = null)} />
+    </div>
+
+    <div
+      bind:this={list}
+      class="mt-12 grid grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))] gap-x-7 gap-y-10"
+    >
+      <Section
+        title="Needs attention"
+        note={rest.some((i) => i.workflow !== null) ? "Pick one to find its runs above" : undefined}
+      >
+        <AttentionList items={rest} picked={focus?.item ?? null} pick={pickItem} />
+      </Section>
+      <Section
+        title="In flight"
+        note="{count(live.running + live.suspended)} running, {count(live.enqueued)} queued"
+      >
+        <InFlight {live} />
+      </Section>
+      <Section title="Next hour">
+        {#snippet aside()}
+          <a href={queuesHref()} class="quiet-link text-ink-2 text-[13px]">All schedules</a>
+        {/snippet}
+        <NextHour events={upcoming(live, activityChannel.data, clock.now)} />
+      </Section>
+    </div>
+
+    <div class="mt-[52px] flex flex-wrap gap-x-7 gap-y-12">
+      <div class="min-w-0 flex-[999_1_720px]">
+        <Section title="Workflows">
+          {#snippet aside()}
+            <a href={workflowsHref(overview.range)} class="quiet-link text-ink-2 text-[13px]">
+              {overview.names.length > WORKFLOWS
+                ? `${WORKFLOWS} of ${overview.names.length}, most runs first`
+                : "All workflows"}
+            </a>
+          {/snippet}
+          {#if overview.names.length > 0}
+            <WorkflowTable
+              names={overview.names.slice(0, WORKFLOWS)}
+              range={overview.range}
+              trendLabel={RANGE_LABELS[overview.range].long}
+              focus={focus?.workflow}
+              pick={(name) => pick(name, null)}
+            />
+          {:else}
+            <p class="text-ink-2 pt-4">
+              No runs in {IN_RANGE[overview.range]}.
+              <a href={runsHref({ range: "30d" })} class="quiet-link">Look at the last 30 days</a>
+            </p>
+          {/if}
+        </Section>
+      </div>
+      <div class="flex min-w-0 flex-[1_1_340px] flex-col gap-10">
+        {#if live.queues.length > 0}
+          <Section title="Queues">
+            {#snippet aside()}
+              <a href={queuesHref()} class="quiet-link text-ink-2 text-[13px]">
+                {live.queues.length > 1 ? `All ${live.queues.length}, and the schedules` : "Queues and schedules"}
+              </a>
+            {/snippet}
+            <QueueList {live} />
+          </Section>
+        {/if}
+        {#if overview.versions.length > 0}
+          <Section
+            title="Versions"
+            note={overview.versions.length > VERSIONS
+              ? `${VERSIONS} of ${overview.versions.length}`
+              : RANGE_LABELS[overview.range].long}
+          >
+            <VersionList versions={overview.versions.slice(0, VERSIONS)} />
+          </Section>
+        {/if}
+      </div>
     </div>
   {/if}
-
-  <div
-    class="*:data-[slot=card]:relative *:data-[slot=card]:cursor-pointer *:data-[slot=card]:transition-shadow *:data-[slot=card]:hover:shadow-surface-lg grid grid-cols-1 gap-4 @xl/main:grid-cols-2 @5xl/main:grid-cols-4"
-  >
-    <Card.Root>
-      <a
-        href="#/workflows/"
-        class="absolute inset-0 rounded-lg"
-        aria-label="View all workflows"
-      ></a>
-      <Card.Header>
-        <Card.Description>Total workflows</Card.Description>
-        <Card.Title
-          class="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl"
-        >
-          <span class="hover:text-muted-foreground transition-colors">
-            {stats?.total ?? "—"}
-          </span>
-        </Card.Title>
-        <Card.Action class="flex flex-col items-end gap-1">
-          <a href={inFlightHref} class="relative z-10 hover:opacity-80">
-            <Badge variant="secondary" class="bg-status-running/15 text-status-running gap-1">
-              <ActivityIcon class="size-3" />
-              {stats?.in_flight ?? "—"} in flight
-            </Badge>
-          </a>
-          <a href={enqueuedHref} class="relative z-10 hover:opacity-80">
-            <Badge variant="secondary" class="bg-status-queued/15 text-status-queued gap-1">
-              <ListTodoIcon class="size-3" />
-              {stats?.enqueued ?? "—"} queued
-            </Badge>
-          </a>
-        </Card.Action>
-      </Card.Header>
-      <Card.Footer class="flex-col items-start gap-1.5 text-sm">
-        <a
-          href={failedHref}
-          class="relative z-10 line-clamp-1 flex items-center gap-1.5 font-medium hover:underline"
-        >
-          {stats?.failed_recent ?? "—"} failed in the last 24h
-          <AlertTriangleIcon class="size-4" />
-        </a>
-        <div class="text-muted-foreground">
-          Across all DBOS workflows in this database
-        </div>
-      </Card.Footer>
-    </Card.Root>
-
-    <Card.Root>
-      <a
-        href="#/notifications/"
-        class="absolute inset-0 rounded-lg"
-        aria-label="View notifications"
-      ></a>
-      <Card.Header>
-        <Card.Description>Pending notifications</Card.Description>
-        <Card.Title
-          class="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl"
-        >
-          <span class="hover:text-muted-foreground transition-colors">
-            {stats?.pending_notifications ?? "—"}
-          </span>
-        </Card.Title>
-        <Card.Action>
-          <Badge variant="secondary" class="gap-1">
-            <BellIcon class="size-3" />
-            Inbox
-          </Badge>
-        </Card.Action>
-      </Card.Header>
-      <Card.Footer class="flex-col items-start gap-1.5 text-sm">
-        <div class="line-clamp-1 font-medium">Unconsumed messages</div>
-        <div class="text-muted-foreground">Sent via send(), awaiting recv()</div>
-      </Card.Footer>
-    </Card.Root>
-
-    <Card.Root>
-      <a
-        href="#/schedules/"
-        class="absolute inset-0 rounded-lg"
-        aria-label="View schedules"
-      ></a>
-      <Card.Header>
-        <Card.Description>Active schedules</Card.Description>
-        <Card.Title
-          class="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl"
-        >
-          <span class="hover:text-muted-foreground transition-colors">
-            {stats?.active_schedules ?? "—"}
-          </span>
-        </Card.Title>
-        <Card.Action>
-          <Badge variant="secondary" class="gap-1">
-            <CalendarClockIcon class="size-3" />
-            Cron
-          </Badge>
-        </Card.Action>
-      </Card.Header>
-      <Card.Footer class="flex-col items-start gap-1.5 text-sm">
-        <div class="line-clamp-1 font-medium">Auto-triggered workflows</div>
-        <div class="text-muted-foreground">Registered with @DBOS.scheduled</div>
-      </Card.Footer>
-    </Card.Root>
-
-    <Card.Root>
-      <a
-        href="#/queues/"
-        class="absolute inset-0 rounded-lg"
-        aria-label="View queues"
-      ></a>
-      <Card.Header>
-        <Card.Description>Top queues</Card.Description>
-        <Card.Title class="text-sm font-medium">
-          <span class="hover:text-muted-foreground transition-colors">
-            By in-flight workload
-          </span>
-        </Card.Title>
-        <Card.Action>
-          <Badge variant="secondary" class="gap-1 tabular-nums">
-            <LayersIcon class="size-3" />
-            {stats?.total_queues ?? "—"}
-          </Badge>
-        </Card.Action>
-      </Card.Header>
-      <Card.Footer class="mt-auto flex-col items-stretch gap-1.5 pr-3 text-sm">
-        {#if queues === null}
-          <div class="text-muted-foreground text-xs">Loading…</div>
-        {:else if topQueues.length === 0}
-          <div class="text-muted-foreground text-xs">No queues registered.</div>
-        {:else}
-          <div class="text-muted-foreground flex items-center gap-3 text-[10px] font-medium tracking-wide uppercase">
-            <span class="min-w-0 flex-1"></span>
-            <span class="text-status-queued/80 w-11 flex-none text-right">Queued</span>
-            <span class="text-status-running/80 w-12 flex-none text-right">Running</span>
-          </div>
-          {#each topQueues as q (q.queue_id)}
-            <a
-              href="#/workflows/?queue_name={encodeURIComponent(
-                q.name,
-              )}&status=ENQUEUED&status=PENDING"
-              class="group relative z-10 flex items-center gap-3 text-xs"
-            >
-              <span
-                class="text-muted-foreground group-hover:text-foreground min-w-0 flex-1 truncate font-mono"
-              >
-                {q.name}
-              </span>
-              <span
-                class="text-status-queued w-11 flex-none text-right font-mono font-semibold tabular-nums"
-              >
-                {q.enqueued}
-              </span>
-              <span
-                class="text-status-running w-12 flex-none text-right font-mono font-semibold tabular-nums"
-              >
-                {q.running}
-              </span>
-            </a>
-          {/each}
-        {/if}
-      </Card.Footer>
-    </Card.Root>
-  </div>
-
-  <div class="grid grid-cols-1 items-start gap-4 @5xl/main:grid-cols-2 md:gap-5">
-    <WorkflowThroughputChart />
-
-    <Card.Root class="gap-0 overflow-hidden py-0">
-      <Card.Header class="border-b py-4">
-        <Card.Title class="text-base font-semibold">Recent workflows</Card.Title>
-        <Card.Description>The most recent workflow runs from this database.</Card.Description>
-        <Card.Action>
-          <a
-            href="#/workflows/"
-            class="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-sm"
-          >
-            View all
-            <ArrowRightIcon class="size-3" />
-          </a>
-        </Card.Action>
-      </Card.Header>
-
-      {#if recents === null}
-        <p class="text-muted-foreground p-6 text-sm">Loading…</p>
-      {:else if recents.length === 0}
-        <p class="text-muted-foreground p-6 text-sm">
-          No workflows yet. Run a DBOS app pointed at this database to see data here.
-        </p>
-      {:else}
-        <Table.Root>
-          <Table.Header class="bg-muted/40">
-            <Table.Row class="hover:bg-muted/40">
-              <Table.Head class="px-4">Status</Table.Head>
-              <Table.Head>Name</Table.Head>
-              <Table.Head class="px-4">Started</Table.Head>
-              <Table.Head>Workflow ID</Table.Head>
-            </Table.Row>
-          </Table.Header>
-          <Table.Body>
-            {#each recents as w (w.workflow_id)}
-              <Table.Row>
-                <Table.Cell class="px-4">
-                  <Badge class={statusBadgeClass(w.status)}>{formatStatus(w.status)}</Badge>
-                </Table.Cell>
-                <Table.Cell class="font-mono">
-                  <a
-                    href="#/workflows/{encodeURIComponent(w.workflow_id)}/"
-                    class="hover:text-foreground hover:underline"
-                  >
-                    {w.name ?? "—"}
-                  </a>
-                </Table.Cell>
-                <Table.Cell class="text-muted-foreground px-4" title={w.started_at}>
-                  {formatRelative(w.started_at)}
-                </Table.Cell>
-                <Table.Cell
-                  class="text-muted-foreground w-full max-w-0 font-mono text-xs"
-                  title={w.workflow_id}
-                >
-                  <a
-                    href="#/workflows/{encodeURIComponent(w.workflow_id)}/"
-                    class="hover:text-foreground block truncate hover:underline"
-                  >
-                    {w.workflow_id}
-                  </a>
-                </Table.Cell>
-              </Table.Row>
-            {/each}
-          </Table.Body>
-        </Table.Root>
-      {/if}
-    </Card.Root>
-  </div>
-</div>
+</Page>

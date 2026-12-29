@@ -7,6 +7,8 @@ Params accepted (all optional):
   - started_before: ISO-8601 string | epoch-ms int | None
   - status: list[str] | None
   - queue_name: str | None
+  - name: str | None (exact)
+  - version: str | None (exact)
   - grouped: bool (default true)
   - hide_scheduled: bool (default false)
 
@@ -34,6 +36,8 @@ _ALLOWED_PARAM_KEYS = {
     "started_before",
     "status",
     "queue_name",
+    "name",
+    "version",
     "grouped",
     "hide_scheduled",
 }
@@ -80,9 +84,12 @@ def _normalize(params: dict[str, Any] | None) -> dict[str, Any]:
     else:
         raise ValueError("status must be a list of strings")
 
-    queue_name = raw.get("queue_name")
-    if queue_name is not None and not isinstance(queue_name, str):
-        raise ValueError("queue_name must be a string")
+    exact: dict[str, str | None] = {}
+    for key in ("queue_name", "name", "version"):
+        value = raw.get(key)
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"{key} must be a string")
+        exact[key] = value
 
     grouped = raw.get("grouped", True)
     if not isinstance(grouped, bool):
@@ -98,7 +105,7 @@ def _normalize(params: dict[str, Any] | None) -> dict[str, Any]:
         "started_after_ms": _coerce_epoch_ms(raw.get("started_after")),
         "started_before_ms": _coerce_epoch_ms(raw.get("started_before")),
         "statuses": statuses,
-        "queue_name": queue_name,
+        **exact,
         "grouped": grouped,
         "hide_scheduled": hide_scheduled,
     }
@@ -125,6 +132,8 @@ class WorkflowsChannel(KeyedChannel):
             started_before_ms=normalized.get("started_before_ms"),
             statuses=normalized.get("statuses"),
             queue_name=normalized.get("queue_name"),
+            name=normalized.get("name"),
+            version=normalized.get("version"),
             hide_scheduled=normalized.get("hide_scheduled", False),
             grouped=normalized.get("grouped", True),
         )

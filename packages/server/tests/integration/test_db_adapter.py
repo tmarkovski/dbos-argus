@@ -300,5 +300,7 @@ async def test_cursors_read_the_populated_schema(populated_db: DB) -> None:
         "queues": await db.queues_cursor(),
         "notifications": await db.notifications_cursor(),
         "timeseries": await db.timeseries_cursor(),
+        "overview": await db.overview_cursor(),
+        "live": await db.live_cursor(),
     }
     assert [name for name, cursor in cursors.items() if cursor == ("empty",)] == []

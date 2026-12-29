@@ -9,18 +9,23 @@ directly. Each implementation owns its engine and its own queries.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
 from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from ..schema_dump import SchemaDump
 from .rows import (
+    InputRow,
     NotificationFilters,
     NotificationsRows,
+    OverviewQuery,
+    OverviewRows,
     QueueRow,
     ResultRow,
     ScheduleRow,
     StatsRow,
+    StreamValueRow,
     ThroughputRow,
     WorkflowDetailRows,
     WorkflowFilters,
@@ -42,6 +47,12 @@ class ArgusDB(ABC):
     @abstractmethod
     def dialect(self) -> Literal["postgres", "sqlite"]:
         """Backend identifier the console uses to render the connection footer."""
+
+    @abstractmethod
+    async def read[T](self, query: Callable[..., Awaitable[T]], *args: object, missing: T) -> T:
+        """Run one of the reads that are written once for both dialects:
+        `query(connection, table_prefix, *args)`. Returns `missing` when the DBOS
+        tables, or a column the read needs, aren't there."""
 
     @abstractmethod
     async def healthcheck(self) -> None:
@@ -84,6 +95,22 @@ class ArgusDB(ABC):
     @abstractmethod
     async def get_step_result(self, workflow_id: str, function_id: int) -> ResultRow | None:
         """Lazy-loaded output/error payload for one operation_outputs row."""
+
+    @abstractmethod
+    async def get_workflow_input(self, workflow_id: str) -> InputRow | None:
+        """Lazy-loaded arguments the workflow was called with."""
+
+    @abstractmethod
+    async def list_stream_values(
+        self, workflow_id: str, key: str, limit: int
+    ) -> list[StreamValueRow]:
+        """Last `limit` values of one stream, oldest first, without the marker
+        that closes it."""
+
+    @abstractmethod
+    async def get_overview(self, query: OverviewQuery) -> OverviewRows:
+        """Everything the dashboard aggregates over a time window. Zeroed when
+        the schema is absent."""
 
     @abstractmethod
     async def get_stats(self, since_ms: int) -> StatsRow:
@@ -136,3 +163,12 @@ class ArgusDB(ABC):
     @abstractmethod
     async def timeseries_cursor(self) -> tuple:
         """Probe for the throughput chart (excluding the time-window tick)."""
+
+    @abstractmethod
+    async def overview_cursor(self) -> tuple:
+        """Probe for the overview: a run was created, started or finished.
+        Index-only, so it stays cheap on a database with a long history."""
+
+    @abstractmethod
+    async def live_cursor(self) -> tuple:
+        """Probe for in-flight work: a status change or a newly recorded step."""

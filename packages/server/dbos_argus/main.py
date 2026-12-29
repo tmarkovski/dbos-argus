@@ -8,12 +8,14 @@ from typing import Annotated, Any, Literal
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 
 from . import __version__
+from .activity import EMPTY_ACTIVITY_ROWS, Activity, build_activity, read_activity_rows
 from .compat import required_revision
-from .db import db
+from .db import db, run_reads
+from .db.common import read_application_versions
 from .db.rows import (
     NotificationFilters,
     NotificationsRows,
@@ -26,10 +28,49 @@ from .db.rows import (
     WorkflowFilters,
     WorkflowListRow,
 )
-from .decoding import decode_dbos_value
+from .decoding import (
+    call_label,
+    decode_dbos_value,
+    decode_workflow_input,
+    summarize_dbos_error,
+    value_label,
+)
+from .live import EMPTY_LIVE_ROWS, Live, build_live, latest_version, read_live_rows
+from .overview import (
+    Overview,
+    OverviewRange,
+    build_overview,
+    overview_query,
+    range_since_ms,
+    read_unread,
+)
+from .phases import (
+    Phase,
+    RunTimes,
+    Wait,
+    current_wait,
+    is_copied,
+    run_phases,
+    sleep_wake_ms,
+)
+from .runs import (
+    RunList,
+    RunListRows,
+    build_run_list,
+    read_run_list,
+    search_runs,
+)
 from .schema_dump import load_full_dump
 from .settings import settings
 from .sql_diagnostics import inspect_dbos_schema
+from .usual import LOOKBACK_MS, RUNS_PER_NAME, TimedCache, Usual, UsualTimes, usual_times
+from .workflow_page import (
+    EMPTY_WORKFLOW_PAGE_ROWS,
+    WorkflowPage,
+    build_workflow_page,
+    read_workflow_page,
+)
+from .workflow_status import EXECUTING_STATUSES
 
 logging.basicConfig(level=settings.log_level)
 logger = logging.getLogger("dbos_argus")
@@ -77,13 +118,18 @@ def _setup_realtime() -> None:
         return
     from .realtime import RealtimeHub, register_websocket_route
     from .realtime.channels import (
+        ActivityChannel,
         HealthChannel,
+        LiveChannel,
         NotificationsChannel,
+        OverviewChannel,
         QueuesChannel,
+        RunsChannel,
         SchedulesChannel,
         StatsChannel,
         StatsTimeseriesChannel,
         WorkflowChannel,
+        WorkflowPageChannel,
         WorkflowsChannel,
     )
 
@@ -94,6 +140,11 @@ def _setup_realtime() -> None:
     hub.register_channel(HealthChannel(), interval_ms=settings.realtime_health_interval_ms)
     hub.register_channel(StatsChannel())
     hub.register_channel(StatsTimeseriesChannel())
+    hub.register_channel(OverviewChannel())
+    hub.register_channel(LiveChannel())
+    hub.register_channel(ActivityChannel())
+    hub.register_channel(RunsChannel())
+    hub.register_channel(WorkflowPageChannel())
     hub.register_channel(WorkflowsChannel())
     hub.register_channel(WorkflowChannel())
     hub.register_channel(SchedulesChannel())
@@ -216,6 +267,10 @@ def _dt_from_ms(ms: int | None) -> datetime | None:
     return datetime.fromtimestamp(ms / 1000, tz=UTC) if ms is not None else None
 
 
+def _now_ms() -> int:
+    return int(datetime.now(UTC).timestamp() * 1000)
+
+
 class WorkflowListItem(BaseModel):
     workflow_id: str
     parent_workflow_id: str | None
@@ -225,6 +280,10 @@ class WorkflowListItem(BaseModel):
     executor_id: str | None
     # DBOS queue priority — lower runs first. Defaults to 0 when unset.
     priority: int
+    # Version of the application that ran it, or that it is waiting for.
+    application_version: str | None
+    created_at: datetime
+    # Falls back to created_at while the workflow hasn't been started.
     started_at: datetime
     updated_at: datetime
     # Wall-clock completion (workflow_status.completed_at). None until the
@@ -248,6 +307,8 @@ def _to_workflow_list_item(r: WorkflowListRow) -> WorkflowListItem:
         queue_name=r.queue_name,
         executor_id=r.executor_id,
         priority=r.priority or 0,
+        application_version=r.application_version,
+        created_at=datetime.fromtimestamp(r.created_ms / 1000, tz=UTC),
         started_at=datetime.fromtimestamp(r.started_ms / 1000, tz=UTC),
         updated_at=datetime.fromtimestamp(r.updated_ms / 1000, tz=UTC),
         completed_at=_dt_from_ms(r.completed_ms),
@@ -271,6 +332,8 @@ async def list_workflows(
     started_before: datetime | None = None,
     status: Annotated[list[str] | None, Query()] = None,
     queue_name: str | None = None,
+    name: str | None = None,
+    version: str | None = None,
     grouped: bool = True,
     hide_scheduled: bool = False,
 ) -> list[WorkflowListItem]:
@@ -281,6 +344,8 @@ async def list_workflows(
         started_before_ms=int(started_before.timestamp() * 1000) if started_before else None,
         statuses=status if status else None,
         queue_name=queue_name,
+        name=name,
+        version=version,
         hide_scheduled=hide_scheduled,
         grouped=grouped,
     )
@@ -310,6 +375,11 @@ class WorkflowStep(BaseModel):
     # derived from `output` (unix wakeup seconds) - `started_at`. Computed
     # server-side so we don't have to ship the raw output column.
     sleep_requested_ms: int | None
+    # Whether a fork took it over instead of running it, times included.
+    copied: bool
+    # The error on one line, for steps that raised.
+    error_type: str | None = None
+    error_message: str | None = None
 
 
 # Detail-page version of a workflow row. Drops the inheritance from
@@ -326,20 +396,53 @@ class WorkflowFamilyItem(BaseModel):
     executor_id: str | None
     schedule_name: str | None
     attributes: Any | None
-    # Number of times this workflow was resumed after an executor crash.
-    # 0 on a clean first run; > 0 means at least one recovery happened.
+    # Times a worker has started this workflow, despite the column's name: 0
+    # while it waits in a queue, 1 on a clean first run, more once an executor
+    # died and another picked it up.
     recovery_attempts: int | None
     # Configured timeout in ms (workflow_status.workflow_timeout_ms). None
     # when no timeout was set on the workflow.
     workflow_timeout_ms: int | None
+    # When DBOS cancels it. Unset until the workflow starts, because the timeout
+    # doesn't count time spent queued.
+    deadline_at: datetime | None
+    # Earliest start of a workflow enqueued with a delay, or debounced.
+    delay_until: datetime | None
+    application_version: str | None
+    # DBOS queue priority — lower runs first. Defaults to 0 when unset.
+    priority: int
+    deduplication_id: str | None
+    queue_partition_key: str | None
+    # The workflow this one was forked from: another attempt, not a parent.
+    forked_from: str | None
+    authenticated_user: str | None
+    assumed_role: str | None
+    # Set for workflows that are methods of a DBOS-decorated class.
+    class_name: str | None
+    config_name: str | None
+    created_at: datetime
+    # When a worker last started it. None while queued, and on cancelled
+    # workflows, whose start time DBOS clears.
+    dispatched_at: datetime | None
+    # dispatched_at, or created_at when that is None.
     started_at: datetime
     updated_at: datetime
     # Wall-clock completion (workflow_status.completed_at). None until the
     # workflow reaches a terminal state.
     completed_at: datetime | None
     depth: int
+    # Whether each payload is stored. The payloads have endpoints of their own.
+    has_input: bool
     has_output: bool
     has_error: bool
+    # Its arguments and its error on one line each, when they can be decoded.
+    label: str | None = None
+    error_type: str | None = None
+    error_message: str | None = None
+    # What an unfinished workflow is parked on.
+    wait: Wait | None = None
+    # What it did from start to end, as every other screen reads its steps.
+    phases: list[Phase] = []
 
 
 class EventSet(BaseModel):
@@ -364,6 +467,37 @@ class WorkflowEventEntry(BaseModel):
     history: list[EventSet]
 
 
+class WorkflowStream(BaseModel):
+    """A stream a workflow writes with `DBOS.write_stream`. Values are read
+    separately: a token stream can hold thousands."""
+
+    workflow_id: str
+    key: str
+    entries: int
+    closed: bool
+
+
+class WorkflowFork(BaseModel):
+    workflow_id: str
+    forked_from: str
+    status: str | None
+    created_at: datetime
+
+
+class WorkflowMessage(BaseModel):
+    """A message sent to a workflow with `DBOS.send`. DBOS doesn't record who sent
+    it."""
+
+    message_id: str
+    workflow_id: str
+    topic: str | None
+    # On one line, and pretty-printed. None when it can't be decoded.
+    text: str | None
+    value_decoded: str | None
+    created_at: datetime
+    consumed: bool
+
+
 class WorkflowDetail(BaseModel):
     workflow_id: str
     parent_workflow_id: str | None
@@ -386,6 +520,16 @@ class WorkflowDetail(BaseModel):
     # Bundled here (rather than lazy-loaded) because they're typically few
     # per workflow and shown immediately on selection.
     events: list[WorkflowEventEntry]
+    streams: list[WorkflowStream]
+    # Forks of any workflow in the family, newest first. Not in `family`: a fork
+    # is a root of its own.
+    forks: list[WorkflowFork]
+    # Sent to any workflow in the family, oldest first.
+    messages: list[WorkflowMessage] = []
+    # Workflow name -> how long it usually takes, for the names in `family`.
+    usual: dict[str, Usual] = {}
+    # The current version of this workflow's application.
+    latest_version: str | None = None
 
 
 class WorkflowResult(BaseModel):
@@ -410,41 +554,15 @@ class StepResult(BaseModel):
     error_decoded: str | None
 
 
-# DBOS.sleep rows store their wakeup time as a numeric string in `output`
-# (JSON-encoded even under py_pickle serialization). Subtracting the row's
-# `started_at` gives the originally requested duration in ms, independent of
-# how long the sleep actually elapsed in wall time.
+# Subtracting the row's `started_at` from its wake time gives the duration that
+# was asked for, independent of how long the sleep actually took.
 #
-# The unit is SDK-dependent, so we can't assume one:
-#   - dbos (Python) records `time.time() + seconds`   -> unix SECONDS
-#   - @dbos-inc/dbos-sdk (TS) records `endTimeMs`     -> unix MILLISECONDS
-# Reading a TS row as seconds inflates the duration ~1000x (a 14-day sleep
-# renders as ~56550 years).
-#
-# `started_at_epoch_ms` is always ms, which disambiguates: a seconds-valued
-# wakeup is ~1000x smaller than the ms epoch, so reading it as ms lands far
-# before the step started and yields a negative duration. Keep whichever
-# interpretations put the wakeup at-or-after the start, then take the smaller
-# — the wrong one is always the wildly inflated one.
-#
-# Returns None for non-sleep rows, unparseable values, or when neither
-# interpretation yields a non-negative duration.
+# Returns None for non-sleep rows and unparseable values.
 def _sleep_requested_ms(step: StepRow) -> int | None:
-    if (
-        step.function_name != "DBOS.sleep"
-        or not step.sleep_output_raw
-        or step.started_at_epoch_ms is None
-    ):
+    wake_ms = sleep_wake_ms(step)
+    if wake_ms is None or step.started_at_epoch_ms is None:
         return None
-    try:
-        raw = float(step.sleep_output_raw)
-    except (TypeError, ValueError):
-        return None
-    as_ms = raw  # TS SDK: already milliseconds
-    as_seconds_ms = raw * 1000  # Python SDK: seconds -> milliseconds
-    candidates = [round(wake_ms - step.started_at_epoch_ms) for wake_ms in (as_ms, as_seconds_ms)]
-    plausible = [c for c in candidates if c >= 0]
-    return int(min(plausible)) if plausible else None
+    return wake_ms - step.started_at_epoch_ms
 
 
 # Walks up parent_workflow_id to find the topmost ancestor (or the workflow
@@ -469,8 +587,22 @@ def _build_workflow_detail(detail: WorkflowDetailRows, workflow_id: str) -> Work
             attributes=r.attributes,
             recovery_attempts=r.recovery_attempts,
             workflow_timeout_ms=r.workflow_timeout_ms,
+            deadline_at=_dt_from_ms(r.deadline_ms),
+            delay_until=_dt_from_ms(r.delay_until_ms),
+            application_version=r.application_version,
+            priority=r.priority or 0,
+            deduplication_id=r.deduplication_id,
+            queue_partition_key=r.queue_partition_key,
+            forked_from=r.forked_from,
+            authenticated_user=r.authenticated_user,
+            assumed_role=r.assumed_role,
+            class_name=r.class_name,
+            config_name=r.config_name,
+            has_input=r.has_input,
             has_output=r.has_output,
             has_error=r.has_error,
+            created_at=datetime.fromtimestamp(r.created_ms / 1000, tz=UTC),
+            dispatched_at=_dt_from_ms(r.dispatched_ms),
             started_at=datetime.fromtimestamp(r.started_ms / 1000, tz=UTC),
             updated_at=datetime.fromtimestamp(r.updated_ms / 1000, tz=UTC),
             completed_at=_dt_from_ms(r.completed_ms),
@@ -478,6 +610,7 @@ def _build_workflow_detail(detail: WorkflowDetailRows, workflow_id: str) -> Work
         )
         for r in detail.family
     ]
+    forked_ms = {r.workflow_uuid: r.created_ms for r in detail.family if r.forked_from is not None}
     steps = [
         WorkflowStep(
             workflow_id=s.workflow_uuid,
@@ -498,6 +631,7 @@ def _build_workflow_detail(detail: WorkflowDetailRows, workflow_id: str) -> Work
             ),
             event_key=s.event_key,
             sleep_requested_ms=_sleep_requested_ms(s),
+            copied=is_copied(s, forked_ms.get(s.workflow_uuid)),
         )
         for s in detail.steps
     ]
@@ -549,27 +683,99 @@ def _build_workflow_detail(detail: WorkflowDetailRows, workflow_id: str) -> Work
         family=family,
         steps=steps,
         events=events,
+        streams=[
+            WorkflowStream(
+                workflow_id=r.workflow_uuid, key=r.key, entries=r.entries, closed=r.closed
+            )
+            for r in detail.streams
+        ],
+        forks=[
+            WorkflowFork(
+                workflow_id=r.workflow_uuid,
+                forked_from=r.forked_from,
+                status=r.status,
+                created_at=datetime.fromtimestamp(r.created_ms / 1000, tz=UTC),
+            )
+            for r in detail.forks
+        ],
     )
+
+
+# Payloads are decoded for this many workflows of a family. A fan-out can have
+# thousands, and nobody reads the arguments of all of them.
+_DESCRIBED_WORKFLOWS = 500
 
 
 async def fetch_workflow_detail(workflow_id: str) -> WorkflowDetail | None:
     """Run the workflow-detail query and map to the Pydantic model. Returns
     None when the workflow doesn't exist."""
-    detail = await db.get_workflow_detail(workflow_id)
-    return _build_workflow_detail(detail, workflow_id)
+    rows = await db.get_workflow_detail(workflow_id)
+    detail = _build_workflow_detail(rows, workflow_id)
+    if detail is None:
+        return None
+    now_ms = _now_ms()
+    ids = [w.workflow_id for w in detail.family]
+    described = list(dict.fromkeys([workflow_id, *ids]))[:_DESCRIBED_WORKFLOWS]
+    payloads = await db.read(run_reads.read_payloads, described, missing={})
+    errors = await db.read(run_reads.read_step_errors, described, missing={})
+    messages = await db.read(run_reads.read_messages_to, described, missing=[])
+    usual = await fetch_usual(now_ms)
+
+    steps_of: dict[str, list[StepRow]] = {}
+    for step, s in zip(rows.steps, detail.steps, strict=True):
+        if not s.copied:
+            steps_of.setdefault(step.workflow_uuid, []).append(step)
+    dispatched = {r.workflow_uuid: r.dispatched_ms for r in rows.family}
+    times = {
+        r.workflow_uuid: RunTimes(r.status, r.created_ms, r.dispatched_ms, r.completed_ms)
+        for r in rows.family
+    }
+    for w in detail.family:
+        w.phases = run_phases(
+            times[w.workflow_id], steps_of.get(w.workflow_id, []), dispatched, now_ms
+        )
+        if payload := payloads.get(w.workflow_id):
+            w.label = call_label(payload.inputs, payload.serialization)
+            if payload.error is not None:
+                error = summarize_dbos_error(payload.error, payload.serialization)
+                w.error_type, w.error_message = error.type, error.message
+        if w.status in EXECUTING_STATUSES:
+            w.wait = current_wait(steps_of.get(w.workflow_id, []), now_ms)
+    for s in detail.steps:
+        if stored := errors.get((s.workflow_id, s.function_id)):
+            error = summarize_dbos_error(*stored)
+            s.error_type, s.error_message = error.type, error.message
+    detail.messages = [
+        WorkflowMessage(
+            message_id=m.message_uuid,
+            workflow_id=m.workflow_uuid,
+            topic=m.topic,
+            text=value_label(m.message, m.serialization),
+            value_decoded=decode_dbos_value(m.message, m.serialization),
+            created_at=datetime.fromtimestamp(m.created_ms / 1000, tz=UTC),
+            consumed=m.consumed,
+        )
+        for m in messages
+    ]
+    names = {w.name for w in detail.family}
+    detail.usual = {k: v for k, v in usual.workflows.items() if k in names}
+    own = await db.read(run_reads.read_runs_by_id, [workflow_id], missing=[])
+    versions = await db.read(read_application_versions, missing=[])
+    detail.latest_version = latest_version(versions, own[0].application_name if own else None)
+    return detail
 
 
-# The three routes below take the workflow id as a `:path` param, not the
-# default segment param, and are declared most-specific-first because Starlette
-# matches in declaration order.
+# The routes below take the workflow id as a `:path` param, not the default
+# segment param, and are declared most-specific-first because Starlette matches
+# in declaration order.
 #
 # Workflow ids are app-chosen and routinely contain slashes (e.g.
 # `pr-review:owner/repo#20:v1`). A client percent-encodes them, but the ASGI
 # server decodes `%2F` back to `/` before routing, so a segment param never
 # matches and the request falls through to the SPA catch-all at the bottom of
 # this module — returning index.html with a 200, which the console then fails
-# to parse as JSON. `:path` accepts the embedded slashes; the literal `/result`
-# and `/steps/{id}/result` suffixes keep the greedy match anchored.
+# to parse as JSON. `:path` accepts the embedded slashes; the literal suffixes
+# (`/result`, `/input`, ...) keep the greedy match anchored.
 #
 # Lazily fetches a single step row's output/error. Declared before the workflow
 # `/result` route below, whose greedy `:path` would otherwise consume the
@@ -609,8 +815,70 @@ async def get_workflow_result(workflow_id: str) -> WorkflowResult:
     )
 
 
-# Declared last of the three: its `:path` param would otherwise swallow the
-# `/result` and `/steps/{id}/result` suffixes above.
+class WorkflowInput(BaseModel):
+    workflow_id: str
+    input: str | None
+    serialization: str | None
+    # Pretty-printed JSON: the list of positional arguments, the object of
+    # keyword arguments, or both under "args" and "kwargs". None when the payload
+    # couldn't be decoded.
+    input_decoded: str | None
+
+
+# Arguments the workflow was called with. Lazy for the same reason as `/result`.
+@app.get("/api/workflows/{workflow_id:path}/input")
+async def get_workflow_input(workflow_id: str) -> WorkflowInput:
+    row = await db.get_workflow_input(workflow_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="workflow not found")
+    return WorkflowInput(
+        workflow_id=workflow_id,
+        input=row.inputs,
+        serialization=row.serialization,
+        input_decoded=decode_workflow_input(row.inputs, row.serialization),
+    )
+
+
+class StreamValue(BaseModel):
+    offset: int
+    value: str
+    value_decoded: str | None
+    # The step that wrote it.
+    function_id: int
+    written_at: datetime | None
+
+
+class StreamValues(BaseModel):
+    workflow_id: str
+    key: str
+    # The last `limit` values, oldest first.
+    values: list[StreamValue]
+
+
+# `key` is a query param rather than a path segment because stream keys, like
+# workflow ids, can contain slashes.
+@app.get("/api/workflows/{workflow_id:path}/streams")
+async def get_stream_values(
+    workflow_id: str, key: str, limit: int = Query(default=200, ge=1, le=1000)
+) -> StreamValues:
+    rows = await db.list_stream_values(workflow_id, key, limit)
+    return StreamValues(
+        workflow_id=workflow_id,
+        key=key,
+        values=[
+            StreamValue(
+                offset=r.offset,
+                value=r.value,
+                value_decoded=decode_dbos_value(r.value, r.serialization),
+                function_id=r.function_id,
+                written_at=_dt_from_ms(r.written_ms),
+            )
+            for r in rows
+        ],
+    )
+
+
+# Declared last: its `:path` param would otherwise swallow the suffixes above.
 @app.get("/api/workflows/{workflow_id:path}")
 async def get_workflow(workflow_id: str) -> WorkflowDetail:
     result = await fetch_workflow_detail(workflow_id)
@@ -642,7 +910,7 @@ def _to_dashboard_stats(row: StatsRow) -> DashboardStats:
 
 
 async def fetch_stats() -> DashboardStats:
-    since_ms = int(datetime.now(UTC).timestamp() * 1000) - 86_400_000
+    since_ms = _now_ms() - 86_400_000
     return _to_dashboard_stats(await db.get_stats(since_ms))
 
 
@@ -682,7 +950,7 @@ def _to_throughput_buckets(rows: list[ThroughputRow]) -> list[ThroughputBucket]:
 
 async def fetch_throughput(range_: Literal["24h", "7d", "30d"]) -> list[ThroughputBucket]:
     bucket, lookback_ms = _THROUGHPUT_RANGES[range_]
-    until_ms = int(datetime.now(UTC).timestamp() * 1000)
+    until_ms = _now_ms()
     since_ms = until_ms - lookback_ms
     rows = await db.get_throughput(since_ms=since_ms, until_ms=until_ms, bucket=bucket)
     return _to_throughput_buckets(rows)
@@ -693,6 +961,125 @@ async def get_throughput(
     range: Literal["24h", "7d", "30d"] = "7d",
 ) -> list[ThroughputBucket]:
     return await fetch_throughput(range)
+
+
+async def fetch_overview(range_: OverviewRange) -> Overview:
+    query = overview_query(range_, _now_ms())
+    return build_overview(
+        range_,
+        query,
+        await db.get_overview(query),
+        await db.read(read_unread, query.since_ms, missing=[]),
+    )
+
+
+@app.get("/api/overview")
+async def get_overview(range: OverviewRange = "24h") -> Overview:
+    return await fetch_overview(range)
+
+
+# What is usual moves slowly and takes a week of runs to work out.
+_usual: TimedCache[UsualTimes] = TimedCache(5 * 60_000)
+_starts: TimedCache[list[run_reads.StartRow]] = TimedCache(10_000)
+
+
+async def fetch_usual(now_ms: int) -> UsualTimes:
+    async def load() -> UsualTimes:
+        since_ms = now_ms - LOOKBACK_MS
+        return usual_times(
+            await db.read(run_reads.read_recent_successes, since_ms, RUNS_PER_NAME, missing=[])
+        )
+
+    return await _usual.get("usual", now_ms, load)
+
+
+async def fetch_live() -> Live:
+    now_ms = _now_ms()
+
+    async def load_starts() -> list[run_reads.StartRow]:
+        return await db.read(run_reads.read_last_starts, now_ms - 86_400_000, missing=[])
+
+    return build_live(
+        await db.read(read_live_rows, missing=EMPTY_LIVE_ROWS),
+        await db.list_queues(),
+        await _starts.get("starts", now_ms, load_starts),
+        await fetch_usual(now_ms),
+        now_ms,
+    )
+
+
+@app.get("/api/live")
+async def get_live() -> Live:
+    return await fetch_live()
+
+
+async def fetch_activity(range_: OverviewRange) -> Activity:
+    now_ms = _now_ms()
+    since_ms = range_since_ms(range_, now_ms)
+    return build_activity(
+        range_,
+        since_ms,
+        now_ms,
+        await db.read(read_activity_rows, since_ms, now_ms, missing=EMPTY_ACTIVITY_ROWS),
+        await db.list_queues(),
+        await db.list_schedules(),
+    )
+
+
+@app.get("/api/activity")
+async def get_activity(range: OverviewRange = "24h") -> Activity:
+    return await fetch_activity(range)
+
+
+class RunListParams(BaseModel):
+    range: OverviewRange = "24h"
+    # Matches the ID, arguments, user, messages, error and result, and more.
+    q: str | None = None
+    name: str | None = None
+    queue_name: str | None = None
+    version: str | None = None
+    finished_limit: int = Field(default=60, ge=1, le=500)
+
+
+async def fetch_runs(params: RunListParams) -> RunList:
+    now_ms = _now_ms()
+    since_ms = range_since_ms(params.range, now_ms)
+    scope = run_reads.RunScope(
+        name=params.name, queue_name=params.queue_name, version=params.version
+    )
+    # The console shows the end of a long ID as "…d2547a97", which people paste back.
+    query = (params.q or "").strip(" …")
+    rows = (
+        await db.read(search_runs, scope, since_ms, query, missing=RunListRows())
+        if query
+        else await db.read(
+            read_run_list, scope, since_ms, params.finished_limit, missing=RunListRows()
+        )
+    )
+    return build_run_list(params.range, since_ms, rows, await fetch_usual(now_ms), now_ms)
+
+
+@app.get("/api/runs")
+async def list_runs(params: Annotated[RunListParams, Query()]) -> RunList:
+    return await fetch_runs(params)
+
+
+async def fetch_workflow_page(name: str, range_: OverviewRange) -> WorkflowPage | None:
+    """None when no run of the range, and no unfinished one, has this name."""
+    now_ms = _now_ms()
+    since_ms = range_since_ms(range_, now_ms)
+    rows = await db.read(read_workflow_page, name, since_ms, missing=EMPTY_WORKFLOW_PAGE_ROWS)
+    if not rows.runs:
+        return None
+    return build_workflow_page(name, range_, since_ms, now_ms, rows)
+
+
+@app.get("/api/workflow-names/{name:path}")
+async def get_workflow_page(name: str, range: OverviewRange = "24h") -> WorkflowPage:
+    page = await fetch_workflow_page(name, range)
+    if page is None:
+        raise HTTPException(status_code=404, detail="no runs of this workflow")
+    return page
 
 
 class WorkflowSchedule(BaseModel):
@@ -733,6 +1120,12 @@ async def list_schedules() -> list[WorkflowSchedule]:
     return await fetch_schedules()
 
 
+class QueuePartition(BaseModel):
+    key: str
+    enqueued: int
+    running: int
+
+
 class Queue(BaseModel):
     queue_id: str
     name: str
@@ -740,6 +1133,8 @@ class Queue(BaseModel):
     worker_concurrency: int | None
     rate_limit_max: int | None
     rate_limit_period_sec: float | None
+    # Flags from before DBOS 3, when priorities and partitions were opt-in per
+    # queue. Newer apps leave them at whatever they were.
     priority_enabled: bool
     partition_queue: bool
     polling_interval_sec: float
@@ -747,6 +1142,16 @@ class Queue(BaseModel):
     updated_at_epoch_ms: int
     enqueued: int
     running: int
+    delayed: int
+    # When the longest-waiting enqueued workflow was created.
+    oldest_enqueued_epoch_ms: int | None
+    # Limits per partition key, on top of the queue-wide ones.
+    partition_concurrency: int | None
+    partition_worker_concurrency: int | None
+    partition_rate_limit_max: int | None
+    partition_rate_limit_period_sec: float | None
+    # Partition keys with work in them right now.
+    partitions: list[QueuePartition]
 
 
 def _to_queue(r: QueueRow) -> Queue:
@@ -764,6 +1169,15 @@ def _to_queue(r: QueueRow) -> Queue:
         updated_at_epoch_ms=r.updated_at_epoch_ms,
         enqueued=r.enqueued,
         running=r.running,
+        delayed=r.delayed,
+        oldest_enqueued_epoch_ms=r.oldest_enqueued_ms,
+        partition_concurrency=r.partition_concurrency,
+        partition_worker_concurrency=r.partition_worker_concurrency,
+        partition_rate_limit_max=r.partition_rate_limit_max,
+        partition_rate_limit_period_sec=r.partition_rate_limit_period_sec,
+        partitions=[
+            QueuePartition(key=p.key, enqueued=p.enqueued, running=p.running) for p in r.partitions
+        ],
     )
 
 

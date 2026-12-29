@@ -6,9 +6,9 @@ Argus is a web dashboard for the durable workflows your DBOS apps are already ru
 
 This is the PyPI package: a FastAPI backend with the SvelteKit console SPA bundled inside the wheel. One `uvx` away.
 
-![Argus dashboard](https://raw.githubusercontent.com/tmarkovski/dbos-argus/main/docs/images/dashboard.png)
+![The overview: what needs a look, and every run of the last 24 hours](https://raw.githubusercontent.com/tmarkovski/dbos-argus/main/docs/images/dashboard.png)
 
-![Workflow detail with step graph](https://raw.githubusercontent.com/tmarkovski/dbos-argus/main/docs/images/workflow-detail.png)
+![One run on a timeline, with everything it started](https://raw.githubusercontent.com/tmarkovski/dbos-argus/main/docs/images/workflow-detail.png)
 
 > For production workflow operations, use [DBOS Conductor](https://docs.dbos.dev/production/conductor) — the DBOS-supported management service for recovery, retention, alerting, and team controls. Argus is a dev-focused companion for inspecting workflow state.
 
@@ -38,6 +38,25 @@ docker run --rm -p 8090:8090 \
 ```
 
 A bare `postgresql://` URL is fine — Argus rewrites the scheme to `postgresql+asyncpg://` for you. For Azure Database for PostgreSQL hosts, `sslmode=require` is enabled by default.
+
+## Which Argus version do I need?
+
+The latest one, if your app runs on DBOS 3. Argus version numbers don't follow DBOS's: what counts is the schema revision that DBOS records in your database.
+
+```bash
+psql "$ARGUS_DATABASE_URL" -c 'SELECT version FROM dbos.dbos_migrations'
+```
+
+| Revision on Postgres | Revision on SQLite | DBOS | Use Argus |
+|---|---|---|---|
+| ≥ 109 | ≥ 109 | 3.0 or newer | latest |
+| 41 – 108 | 36 – 108 | 2.25 or newer | `0.0.40` |
+| 36 – 40 | 33 – 35 | 2.23 or newer | `0.0.28` |
+| < 36 | < 33 | older | `0.0.27` |
+
+If your database is too old for the Argus you started, the connection panel in the console (**Live**, at the top right) says so and names the version to install.
+
+From `0.1.0` on, only a new minor version can ask for a newer database, so `dbos-argus~=0.1.0` or the Docker tag `:0.1` is safe to pin.
 
 ## Configuration
 

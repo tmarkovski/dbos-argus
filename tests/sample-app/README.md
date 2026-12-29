@@ -14,6 +14,8 @@ Standalone DBOS Transact app used as a dev fixture for Argus. It runs as a conti
 
 Every process picks its own `executor_id` so DBOS recovery never crosses between them. All instances of a queue worker share an executor_id (e.g. `orders-worker`) so a fresh worker recovers PENDING work abandoned by its predecessor.
 
+All of them register every workflow (`init_dbos` does that), which gives them the same application version. DBOS only hands a queued run to a worker on the run's version, so a process that registered fewer workflows would enqueue runs that nobody can take.
+
 ## Setup
 
 This package is a `uv` workspace member, so a single root sync wires everything up:
@@ -83,7 +85,7 @@ Six top-level workflows, each with sub-workflows, recv calls, set_event broadcas
 | `orders` | 10 | every 3 min | 60 s |
 | `billing` | 5 | every 5 min | 30 s |
 | `emails` | 20 | every 2 min | 90 s |
-| `payments` | 2 | every 6 min | 30 s |
+| `payments` | 2 | every 3 min | 45 s |
 | `returns` | 5 | every 7 min | 45 s |
 | `reports` | 1 | every 10 min | 60 s |
 | `metrics` | 50 | continuous (`argus-metrics-runner`) | continuous |

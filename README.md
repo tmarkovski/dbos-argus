@@ -6,13 +6,19 @@
 
 Argus is a web dashboard for visualizing the durable workflows your [DBOS Transact](https://github.com/dbos-inc/dbos-transact-py) apps are already running. It points at the database your DBOS app uses (Postgres or SQLite), opens a read-only connection, and renders the workflow state DBOS already stores there. No agents, no app-side wiring, no schema of its own, no write path.
 
-![Argus dashboard](docs/images/dashboard.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.png">
+  <img alt="The overview: what needs a look, and every run of the last 24 hours" src="docs/images/dashboard.png">
+</picture>
 
-![Workflow detail with step graph](docs/images/workflow-detail.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workflow-detail-dark.png">
+  <img alt="One run on a timeline, with everything it started" src="docs/images/workflow-detail.png">
+</picture>
 
 > **Status:** Pre-alpha. Everything will change. Not production-ready. Argus is built for development and quick inspection of a running DBOS database.
 
-> **DBOS compatibility.** Argus grades your database automatically. It reads DBOS Transact's own schema revision counter (`dbos.dbos_migrations.version`) and, if your database is older than the columns Argus queries, the connection sidebar tells you which Argus version to install instead. See [Which Argus version do I need?](#which-argus-version-do-i-need) below.
+> **DBOS compatibility.** Argus grades your database automatically. It reads DBOS Transact's own schema revision counter (`dbos.dbos_migrations.version`) and, if your database is older than the columns Argus queries, the connection panel tells you which Argus version to install instead. See [Which Argus version do I need?](#which-argus-version-do-i-need) below.
 
 ---
 
@@ -40,7 +46,9 @@ See the [DBOS 3.0 upgrade guide](https://docs.dbos.dev/python/upgrading).
 
 Postgres and SQLite have separate counters because DBOS's migration lists for the two dialects diverge, so the same number means different things on each backend.
 
-You do not have to look this up by hand. Open the connection panel in the console (click the database indicator in the sidebar): if the database is behind, it names the exact `pip install` line and the DBOS version to upgrade to instead. The same verdict is on `GET /api/sql-diagnostics` under `compat`, and `GET /version` reports the revision this build requires without touching the database.
+From `0.1.0` on, only a new minor version can ask for a newer database, so `dbos-argus~=0.1.0` or the Docker tag `:0.1` is safe to pin.
+
+You do not have to look this up by hand. Open the connection panel in the console (click **Live** at the top right, which reads **Schema mismatch** when something is off): if the database is behind, it names the exact `pip install` line and the DBOS version to upgrade to instead. The same verdict is on `GET /api/sql-diagnostics` under `compat`, and `GET /version` reports the revision this build requires without touching the database.
 
 Each release is also validated end to end against a specific DBOS version — see the "Tested against DBOS …" line in [CHANGELOG.md](./CHANGELOG.md), or `tested_dbos_version` on `GET /version`.
 
@@ -137,7 +145,7 @@ Multi-arch: `linux/amd64` + `linux/arm64`. Pulled from [`tmarkovski/dbos-argus`]
 
 ### Behind a reverse proxy, on a subpath
 
-Argus is mount-point agnostic: the console uses hash routing (`/#/workflows/...`)
+Argus is mount-point agnostic: the console uses hash routing (`/#/runs/...`)
 with relative asset, API, and WebSocket URLs, so the same image works served at
 `/` or behind any path prefix. No Argus configuration is involved — route the
 prefix to the container and strip it, e.g. nginx:
@@ -171,15 +179,21 @@ Argus is not affiliated with, endorsed by, or sponsored by DBOS Inc.
 ## What Argus does (and doesn't)
 
 **Does:**
-- Read-only live and historical view of every durable workflow, its steps, inputs, outputs, and status
-- Visual step-by-step workflow graphs with parent/child workflow lineage, powered by [Svelte Flow](https://svelteflow.dev)
-- Filter, search, and group workflow runs by status, name, ID, and time range
+- Leads with what needs a look: runs that no worker can take, queues nobody is taking from, runs far past their usual duration, failures grouped by error, messages that came too late, schedules that didn't run
+- Shows a run and everything it started on a timeline that folds long waits, or as a graph powered by [Svelte Flow](https://svelteflow.dev), with inputs, results, errors, messages, and streams
+- Shows how each workflow has been doing: how long its runs waited and worked, what a typical run spends its time on, and what changed with a new version
+- Puts queues and schedules on one time axis: how long runs waited, what still waits and why, and what is due next
+- Searches runs by ID, argument, user, result, error, or message, and narrows them by workflow, queue, version, and time range
 - Light and dark mode (because of course)
 
-![Workflows list grouped by parent](docs/images/workflows-list.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/queues-dark.png">
+  <img alt="Queues and schedules on one time axis" src="docs/images/queues.png">
+</picture>
+
+It only says what DBOS records. DBOS doesn't keep track of which workers listen to a queue, for example, or why a schedule didn't run, so Argus doesn't guess at either.
 
 **Planned:**
-- Read-only queue views where DBOS exposes enough state in Postgres
 - Better schema compatibility diagnostics as DBOS evolves
 - Optional auth for shared dev/internal deployments
 

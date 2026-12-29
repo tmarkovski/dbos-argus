@@ -106,16 +106,17 @@ Adopting a column that arrived in a newer DBOS migration raises the minimum DBOS
    ```
 
 2. In `compat.py`, set the previously-final `CompatStep`'s `max_argus_version` to the last released Argus version (the newest one that still works *without* the new column), then append a new step with the ordinals from step 1, the DBOS version that shipped them, and the column in `requires`.
-3. Add the new row to the table in README.md → "Which Argus version do I need?".
+3. Add the new row to the table under "Which Argus version do I need?", in both `README.md` and `packages/server/README.md` (the PyPI page).
 4. `uv run pytest packages/server/tests/test_compat.py`. `test_declared_sqlite_floor_is_exact` replays DBOS' real SQLite migrations and fails if the declared floor is either too low (a column isn't there yet) or higher than necessary, so a forgotten or mistyped bump is caught here rather than by a user.
+5. Release it as a new minor version. See [Choosing the version number](#choosing-the-version-number).
 
 ## Releasing
 
 Releases are tag-driven — pushing a `v*` tag fires `.github/workflows/release.yml`, which publishes to PyPI, builds and pushes the multi-arch Docker image, and creates the GitHub Release.
 
 ```bash
-# 1. Move the [Unreleased] entries in CHANGELOG.md into a new
-#    `## [X.Y.Z] - YYYY-MM-DD` section, and add the link reference at the bottom.
+# 1. Choose X.Y.Z (see below), move the [Unreleased] entries in CHANGELOG.md into
+#    a new `## [X.Y.Z] - YYYY-MM-DD` section, and add the link reference at the bottom.
 #    Keep the "Tested against DBOS …" line — it should match the
 #    meta.dbos_version in packages/server/dbos_argus/data/dbos_schema.json.
 #    Re-add a fresh "Tested against DBOS …" line at the top of [Unreleased].
@@ -139,7 +140,22 @@ The workflow has four sequenced jobs:
 3. **`docker-manifest`** — depends on `docker-build`. Downloads the per-arch digests, runs `docker buildx imagetools create` to assemble the multi-arch manifest, and applies the user-facing tags (`:X.Y.Z`, `:X.Y`, `:X`, `:latest` stable-only, `:sha-<short>`).
 4. **`release`** — depends on `pypi` and `docker-manifest`. Creates the GitHub Release with the matching CHANGELOG section as body (auto-generated commit list as fallback).
 
-**Versioning.** Source of truth is the git tag — version is computed by `hatch-vcs` at build time. There's nothing to bump in `pyproject.toml` or `__init__.py`. Untagged builds get a local-version segment (`0.0.2.dev3+g<sha>`) which PyPI rejects, so accidental publishes from non-tagged commits aren't possible.
+### Choosing the version number
+
+Argus has version numbers of its own, starting to mean something with `0.1.0`:
+
+| Bump | When |
+|---|---|
+| Minor, `0.1.x` → `0.2.0` | Argus needs a newer DBOS schema revision (a new step in `compat.py`), or something people rely on breaks: a CLI flag or environment variable, a REST route or the shape of its response, a console address that no longer leads anywhere, or a Python version. |
+| Patch, `0.1.0` → `0.1.1` | Everything else: fixes, new screens and endpoints, and a schema snapshot regenerated for a newer DBOS that Argus reads the same way. |
+
+So `dbos-argus~=0.1.0`, or the Docker tag `:0.1`, keeps getting updates and never one that stops reading the database it points at. From `1.0.0` on, what bumps the minor version here bumps the major one, and new features bump the minor one.
+
+The number doesn't follow DBOS's. Most DBOS releases change nothing that Argus reads, Argus releases when it has something to release, and the database records its schema revision rather than a DBOS version. Which DBOS a release was tested against goes in the "Tested against DBOS …" line of the changelog, and which databases it reads goes in the compatibility table.
+
+### Where the version comes from
+
+Source of truth is the git tag — version is computed by `hatch-vcs` at build time. There's nothing to bump in `pyproject.toml` or `__init__.py`. Untagged builds get a local-version segment (`0.0.2.dev3+g<sha>`) which PyPI rejects, so accidental publishes from non-tagged commits aren't possible.
 
 **Pre-releases.** Use PEP 440 suffixes: `v1.0.0a1`, `v1.0.0rc1`, etc. The `:latest` Docker tag is suppressed for any tag containing `rc`, `a`, or `b`.
 

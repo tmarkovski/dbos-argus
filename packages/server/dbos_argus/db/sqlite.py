@@ -23,6 +23,7 @@ biggest deltas vs `postgres.py`:
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -33,18 +34,24 @@ from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from ..schema_dump import ColumnInfo, SchemaDump, TableInfo
 from ..settings import Settings
 from ..workflow_status import ACTIVE_STATUSES, ERROR_STATUSES
+from . import common, run_stats
 from .base import ArgusDB
 from .rows import (
     AncestorRow,
     EventRow,
+    InputRow,
     NotificationFilters,
     NotificationRow,
     NotificationsRows,
+    OverviewQuery,
+    OverviewRows,
     QueueRow,
     ResultRow,
+    RunStatsRow,
     ScheduleRow,
     StatsRow,
     StepRow,
+    StreamValueRow,
     ThroughputRow,
     WorkflowDetailRows,
     WorkflowFamilyRow,
@@ -125,6 +132,13 @@ class SqliteArgusDB(ArgusDB):
     @property
     def dialect(self) -> Literal["postgres", "sqlite"]:
         return "sqlite"
+
+    async def read[T](self, query: Callable[..., Awaitable[T]], *args: object, missing: T) -> T:
+        try:
+            async with self.engine.connect() as conn:
+                return await query(conn, "", *args)
+        except OperationalError:
+            return missing
 
     async def healthcheck(self) -> None:
         async with self.engine.connect() as conn:
@@ -230,6 +244,12 @@ class SqliteArgusDB(ArgusDB):
         if filters.queue_name:
             root_conditions.append("queue_name = :queue_name")
             params["queue_name"] = filters.queue_name
+        if filters.name:
+            root_conditions.append("name = :name")
+            params["name"] = filters.name
+        if filters.version:
+            root_conditions.append("application_version = :version")
+            params["version"] = filters.version
         if filters.hide_scheduled:
             root_conditions.append("workflow_uuid NOT LIKE 'sched-%'")
 
@@ -282,6 +302,8 @@ class SqliteArgusDB(ArgusDB):
                             ws.queue_name,
                             ws.executor_id,
                             ws.priority,
+                            ws.application_version,
+                            ws.created_at AS created_ms,
                             COALESCE(ws.started_at_epoch_ms, ws.created_at) AS started_ms,
                             ws.updated_at AS updated_ms,
                             ws.completed_at AS completed_ms,
@@ -301,6 +323,8 @@ class SqliteArgusDB(ArgusDB):
                             c.queue_name,
                             c.executor_id,
                             c.priority,
+                            c.application_version,
+                            c.created_at,
                             COALESCE(c.started_at_epoch_ms, c.created_at),
                             c.updated_at,
                             c.completed_at,
@@ -312,8 +336,8 @@ class SqliteArgusDB(ArgusDB):
                     )
                 SELECT
                     t.workflow_uuid, t.parent_workflow_id, t.name, t.status,
-                    t.queue_name, t.executor_id, t.priority,
-                    t.started_ms, t.updated_ms, t.completed_ms, t.depth,
+                    t.queue_name, t.executor_id, t.priority, t.application_version,
+                    t.created_ms, t.started_ms, t.updated_ms, t.completed_ms, t.depth,
                     t.root_updated_at, t.root_uuid,
                     COALESCE(oc.op_count, 0) AS op_count
                 FROM tree t
@@ -345,7 +369,8 @@ class SqliteArgusDB(ArgusDB):
             WITH chosen AS (
                 SELECT
                     workflow_uuid, parent_workflow_id, name, status, queue_name, executor_id,
-                    priority,
+                    priority, application_version,
+                    created_at AS created_ms,
                     COALESCE(started_at_epoch_ms, created_at) AS started_ms,
                     updated_at AS updated_ms,
                     completed_at AS completed_ms
@@ -356,8 +381,8 @@ class SqliteArgusDB(ArgusDB):
             )
             SELECT
                 c.workflow_uuid, c.parent_workflow_id, c.name, c.status,
-                c.queue_name, c.executor_id, c.priority,
-                c.started_ms, c.updated_ms, c.completed_ms,
+                c.queue_name, c.executor_id, c.priority, c.application_version,
+                c.created_ms, c.started_ms, c.updated_ms, c.completed_ms,
                 0 AS depth,
                 COALESCE(oc.op_count, 0) AS op_count
             FROM chosen c
@@ -373,23 +398,7 @@ class SqliteArgusDB(ArgusDB):
         if statuses_bind is not None:
             stmt = stmt.bindparams(statuses_bind)
         rows = (await conn.execute(stmt, params)).fetchall()
-        return [
-            WorkflowListRow(
-                workflow_uuid=r.workflow_uuid,
-                parent_workflow_id=r.parent_workflow_id,
-                name=r.name,
-                status=r.status,
-                queue_name=r.queue_name,
-                executor_id=r.executor_id,
-                priority=r.priority,
-                started_ms=r.started_ms,
-                updated_ms=r.updated_ms,
-                completed_ms=r.completed_ms,
-                depth=r.depth,
-                op_count=r.op_count,
-            )
-            for r in rows
-        ]
+        return [_to_workflow_list_row(r) for r in rows]
 
     async def get_workflow_detail(self, workflow_id: str) -> WorkflowDetailRows:
         try:
@@ -428,8 +437,22 @@ class SqliteArgusDB(ArgusDB):
                                         ws.attributes,
                                         ws.recovery_attempts,
                                         ws.workflow_timeout_ms,
+                                        ws.workflow_deadline_epoch_ms AS deadline_ms,
+                                        ws.delay_until_epoch_ms AS delay_until_ms,
+                                        ws.application_version,
+                                        ws.priority,
+                                        ws.deduplication_id,
+                                        ws.queue_partition_key,
+                                        ws.forked_from,
+                                        ws.authenticated_user,
+                                        ws.assumed_role,
+                                        ws.class_name,
+                                        ws.config_name,
+                                        COALESCE(wi.inputs, ws.inputs) IS NOT NULL AS has_input,
                                         COALESCE(wo.output, ws.output) IS NOT NULL AS has_output,
                                         COALESCE(wo.error, ws.error) IS NOT NULL AS has_error,
+                                        ws.created_at AS created_ms,
+                                        ws.started_at_epoch_ms AS dispatched_ms,
                                         COALESCE(ws.started_at_epoch_ms, ws.created_at)
                                             AS started_ms,
                                         ws.updated_at AS updated_ms,
@@ -437,6 +460,8 @@ class SqliteArgusDB(ArgusDB):
                                         0 AS depth
                                     FROM workflow_status ws
                                     JOIN root r ON ws.workflow_uuid = r.workflow_uuid
+                                    LEFT JOIN workflow_input wi
+                                        ON wi.workflow_uuid = ws.workflow_uuid
                                     LEFT JOIN workflow_output wo
                                         ON wo.workflow_uuid = ws.workflow_uuid
 
@@ -453,14 +478,30 @@ class SqliteArgusDB(ArgusDB):
                                         c.attributes,
                                         c.recovery_attempts,
                                         c.workflow_timeout_ms,
+                                        c.workflow_deadline_epoch_ms,
+                                        c.delay_until_epoch_ms,
+                                        c.application_version,
+                                        c.priority,
+                                        c.deduplication_id,
+                                        c.queue_partition_key,
+                                        c.forked_from,
+                                        c.authenticated_user,
+                                        c.assumed_role,
+                                        c.class_name,
+                                        c.config_name,
+                                        COALESCE(ci.inputs, c.inputs) IS NOT NULL,
                                         COALESCE(co.output, c.output) IS NOT NULL,
                                         COALESCE(co.error, c.error) IS NOT NULL,
+                                        c.created_at,
+                                        c.started_at_epoch_ms,
                                         COALESCE(c.started_at_epoch_ms, c.created_at),
                                         c.updated_at,
                                         c.completed_at,
                                         t.depth + 1
                                     FROM workflow_status c
                                     JOIN tree t ON c.parent_workflow_id = t.workflow_uuid
+                                    LEFT JOIN workflow_input ci
+                                        ON ci.workflow_uuid = c.workflow_uuid
                                     LEFT JOIN workflow_output co
                                         ON co.workflow_uuid = c.workflow_uuid
                                 )
@@ -528,6 +569,8 @@ class SqliteArgusDB(ArgusDB):
                 event_rows = (
                     await conn.execute(events_stmt, {"workflow_ids": family_ids})
                 ).fetchall()
+                streams = await common.read_streams(conn, "", family_ids)
+                forks = await common.read_forks(conn, "", family_ids)
         except OperationalError:
             return WorkflowDetailRows(family=[], steps=[], events=[])
 
@@ -543,8 +586,22 @@ class SqliteArgusDB(ArgusDB):
                 attributes=normalize_json_value(r.attributes),
                 recovery_attempts=r.recovery_attempts,
                 workflow_timeout_ms=r.workflow_timeout_ms,
+                deadline_ms=r.deadline_ms,
+                delay_until_ms=r.delay_until_ms,
+                application_version=r.application_version,
+                priority=r.priority,
+                deduplication_id=r.deduplication_id,
+                queue_partition_key=r.queue_partition_key,
+                forked_from=r.forked_from,
+                authenticated_user=r.authenticated_user,
+                assumed_role=r.assumed_role,
+                class_name=r.class_name,
+                config_name=r.config_name,
+                has_input=bool(r.has_input),
                 has_output=bool(r.has_output),
                 has_error=bool(r.has_error),
+                created_ms=r.created_ms,
+                dispatched_ms=r.dispatched_ms,
                 started_ms=r.started_ms,
                 updated_ms=r.updated_ms,
                 completed_ms=r.completed_ms,
@@ -580,7 +637,9 @@ class SqliteArgusDB(ArgusDB):
             )
             for e in event_rows
         ]
-        return WorkflowDetailRows(family=family, steps=steps, events=events)
+        return WorkflowDetailRows(
+            family=family, steps=steps, events=events, streams=streams, forks=forks
+        )
 
     async def get_workflow_result(self, workflow_id: str) -> ResultRow | None:
         try:
@@ -620,6 +679,80 @@ class SqliteArgusDB(ArgusDB):
         if row is None:
             return None
         return ResultRow(output=row.output, error=row.error, serialization=row.serialization)
+
+    async def get_workflow_input(self, workflow_id: str) -> InputRow | None:
+        try:
+            async with self.engine.connect() as conn:
+                return await common.read_workflow_input(conn, "", workflow_id)
+        except OperationalError:
+            return None
+
+    async def list_stream_values(
+        self, workflow_id: str, key: str, limit: int
+    ) -> list[StreamValueRow]:
+        try:
+            async with self.engine.connect() as conn:
+                return await common.read_stream_values(conn, "", workflow_id, key, limit)
+        except OperationalError:
+            return []
+
+    async def get_overview(self, query: OverviewQuery) -> OverviewRows:
+        try:
+            async with self.engine.connect() as conn:
+                rows = (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT
+                                workflow_uuid, name, status, queue_name, application_version,
+                                application_name, recovery_attempts, created_at,
+                                started_at_epoch_ms, completed_at, delay_until_epoch_ms
+                            FROM workflow_status
+                            WHERE created_at >= :since_ms AND created_at < :until_ms
+                            """
+                        ),
+                        {"since_ms": query.previous_since_ms, "until_ms": query.until_ms},
+                    )
+                ).fetchall()
+                failures = await common.read_failures(conn, "", query)
+                application_versions = await common.read_application_versions(conn, "")
+        except OperationalError:
+            rows, failures, application_versions = [], [], []
+
+        current: list[run_stats.Run] = []
+        previous: list[run_stats.Run] = []
+        for r in rows:
+            run = run_stats.Run(
+                workflow_uuid=r.workflow_uuid,
+                name=r.name,
+                status=r.status,
+                queue_name=r.queue_name,
+                application_version=r.application_version,
+                application_name=r.application_name,
+                recovery_attempts=r.recovery_attempts,
+                created_ms=r.created_at,
+                dispatched_ms=r.started_at_epoch_ms,
+                completed_ms=r.completed_at,
+                delay_until_ms=r.delay_until_epoch_ms,
+            )
+            (current if run.created_ms >= query.since_ms else previous).append(run)
+
+        stats: RunStatsRow = run_stats.summarize(current)
+        one_by_one = stats.succeeded + stats.cancelled <= query.max_points
+        failure_sample = run_stats.sample_every(stats.failed, query.max_points)
+        return OverviewRows(
+            current=stats,
+            previous=run_stats.summarize(previous),
+            slices=run_stats.slice_stats(current, query),
+            buckets=run_stats.bucket_counts(current, query),
+            names=run_stats.name_stats(current, query),
+            versions=run_stats.version_stats(current),
+            points=run_stats.run_points(current, one_by_one, failure_sample),
+            failure_sample=failure_sample,
+            cells=[] if one_by_one else run_stats.duration_cells(current, query),
+            failures=failures,
+            application_versions=application_versions,
+        )
 
     async def get_stats(self, since_ms: int) -> StatsRow:
         try:
@@ -767,25 +900,37 @@ class SqliteArgusDB(ArgusDB):
                 q.queue_id, q.name, q.concurrency, q.worker_concurrency,
                 q.rate_limit_max, q.rate_limit_period_sec,
                 q.priority_enabled, q.partition_queue, q.polling_interval_sec,
+                q.partition_concurrency, q.partition_worker_concurrency,
+                q.partition_rate_limit_max, q.partition_rate_limit_period_sec,
                 q.created_at, q.updated_at,
                 COALESCE(c.enqueued, 0) AS enqueued,
-                COALESCE(c.running, 0) AS running
+                COALESCE(c.running, 0) AS running,
+                COALESCE(d.delayed, 0) AS delayed,
+                c.oldest_enqueued_ms
             FROM queues q
             LEFT JOIN (
                 SELECT
                     queue_name,
                     SUM(CASE WHEN status = 'ENQUEUED' THEN 1 ELSE 0 END) AS enqueued,
-                    SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) AS running
+                    SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) AS running,
+                    MIN(CASE WHEN status = 'ENQUEUED' THEN created_at END) AS oldest_enqueued_ms
                 FROM workflow_status
                 WHERE queue_name IS NOT NULL
                   AND status IN ('ENQUEUED', 'PENDING')
                 GROUP BY queue_name
             ) c ON c.queue_name = q.name
+            LEFT JOIN (
+                SELECT queue_name, COUNT(*) AS delayed
+                FROM workflow_status
+                WHERE status = 'DELAYED'
+                GROUP BY queue_name
+            ) d ON d.queue_name = q.name
             ORDER BY q.name ASC
         """
         try:
             async with self.engine.connect() as conn:
                 rows = (await conn.execute(text(sql))).fetchall()
+                partitions = await common.read_queue_partitions(conn, "")
         except OperationalError:
             return []
         return [
@@ -803,6 +948,13 @@ class SqliteArgusDB(ArgusDB):
                 updated_at_epoch_ms=r.updated_at,
                 enqueued=r.enqueued,
                 running=r.running,
+                delayed=r.delayed,
+                oldest_enqueued_ms=r.oldest_enqueued_ms,
+                partition_concurrency=r.partition_concurrency,
+                partition_worker_concurrency=r.partition_worker_concurrency,
+                partition_rate_limit_max=r.partition_rate_limit_max,
+                partition_rate_limit_period_sec=r.partition_rate_limit_period_sec,
+                partitions=partitions.get(r.name, []),
             )
             for r in rows
         ]
@@ -999,6 +1151,20 @@ class SqliteArgusDB(ArgusDB):
             return ("empty",)
         return (row.count_all, row.max_created)
 
+    async def overview_cursor(self) -> tuple:
+        try:
+            async with self.engine.connect() as conn:
+                return await common.read_overview_cursor(conn, "")
+        except OperationalError:
+            return ("empty",)
+
+    async def live_cursor(self) -> tuple:
+        try:
+            async with self.engine.connect() as conn:
+                return await common.read_live_cursor(conn, "")
+        except OperationalError:
+            return ("empty",)
+
 
 def _dfs_grouped(rows) -> list[WorkflowListRow]:
     """Convert flat (parent_id, root_uuid, root_updated_at, depth, …) rows
@@ -1063,6 +1229,8 @@ def _to_workflow_list_row(r) -> WorkflowListRow:
         queue_name=r.queue_name,
         executor_id=r.executor_id,
         priority=r.priority,
+        application_version=r.application_version,
+        created_ms=r.created_ms,
         started_ms=r.started_ms,
         updated_ms=r.updated_ms,
         completed_ms=r.completed_ms,

@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   argusPinCommand,
-  connectionIndicatorClass,
-  connectionIndicatorLabel,
   dbosCompatOutdated,
   diagnosticsIssueSummary,
   getConnectionIndicatorState,
@@ -50,7 +48,7 @@ describe("connection diagnostics helpers", () => {
     ).toBe("disconnected");
   });
 
-  it("treats schema issues as a yellow connected state", () => {
+  it("treats schema issues as connected, with issues", () => {
     const diagnostics: SqlDiagnostics = {
       ok: false,
       issues: [
@@ -72,12 +70,12 @@ describe("connection diagnostics helpers", () => {
         diagnostics,
       }),
     ).toBe("issues");
-    expect(connectionIndicatorClass("issues")).toBe("text-status-warning");
-    expect(connectionIndicatorLabel("issues")).toBe("Connected");
-    expect(diagnosticsIssueSummary(diagnostics)).toBe("1 schema issue found");
+    expect(diagnosticsIssueSummary(diagnostics)).toBe(
+      "One thing Argus reads is missing or different.",
+    );
   });
 
-  it("keeps healthy connections green when diagnostics are clean or absent", () => {
+  it("says connected when diagnostics are clean or absent", () => {
     expect(
       getConnectionIndicatorState({
         fetchError: null,
@@ -93,8 +91,6 @@ describe("connection diagnostics helpers", () => {
         diagnostics: { ok: true, issues: [] },
       }),
     ).toBe("connected");
-    expect(connectionIndicatorClass("connected")).toBe("text-status-success");
-    expect(connectionIndicatorLabel("connected")).toBe("Connected");
     expect(diagnosticsIssueSummary({ ok: true, issues: [] })).toBeNull();
   });
 });
@@ -112,7 +108,7 @@ describe("DBOS revision compatibility", () => {
     ).toBe("issues");
     expect(dbosCompatOutdated(diagnostics)).toEqual(outdatedCompat);
     expect(diagnosticsIssueSummary(diagnostics)).toBe(
-      "DBOS schema revision 38 — Argus needs 41",
+      "The database is at DBOS schema revision 38, and Argus needs 41.",
     );
   });
 
@@ -134,7 +130,7 @@ describe("DBOS revision compatibility", () => {
     };
 
     expect(diagnosticsIssueSummary(diagnostics)).toBe(
-      "DBOS schema revision 38 — Argus needs 41",
+      "The database is at DBOS schema revision 38, and Argus needs 41.",
     );
   });
 

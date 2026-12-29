@@ -1,179 +1,139 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
-  import { breadcrumb } from "$lib/breadcrumb.svelte";
-  import * as Card from "$lib/components/ui/card/index.js";
-  import * as Table from "$lib/components/ui/table/index.js";
-  import { Badge } from "$lib/components/ui/badge/index.js";
-  import { realtimeClient, type SubscriptionHandle } from "$lib/realtime";
+  import { page } from "$app/state";
+  import type { Activity, Live } from "$lib/api";
+  import { clock } from "$lib/clock.svelte";
+  import Loading from "$lib/components/Loading.svelte";
+  import RunningVersion from "$lib/components/overview/RunningVersion.svelte";
+  import Page from "$lib/components/Page.svelte";
+  import Chart from "$lib/components/queues/Chart.svelte";
+  import QueuePane from "$lib/components/queues/QueuePane.svelte";
+  import SchedulePane from "$lib/components/queues/SchedulePane.svelte";
+  import RangeControl from "$lib/components/RangeControl.svelte";
+  import Stat from "$lib/components/Stat.svelte";
+  import Words from "$lib/components/Words.svelte";
+  import { parseRange, queuesHref } from "$lib/links";
+  import { figures, INTERNAL_QUEUE, queueLines, screenStory } from "$lib/queue-story";
+  import { useChannel } from "$lib/realtime";
+  import { routeUrl } from "$lib/route-url";
+  import { scheduleLines } from "$lib/schedule-story";
 
-  type Queue = {
-    queue_id: string;
-    name: string;
-    concurrency: number | null;
-    worker_concurrency: number | null;
-    rate_limit_max: number | null;
-    rate_limit_period_sec: number | null;
-    priority_enabled: boolean;
-    partition_queue: boolean;
-    polling_interval_sec: number;
-    created_at_epoch_ms: number;
-    updated_at_epoch_ms: number;
-    enqueued: number;
-    running: number;
-  };
+  const search = $derived(routeUrl(page.url).searchParams);
+  const range = $derived(parseRange(search.get("range")));
 
-  let queues = $state<Queue[] | null>(null);
-  let error = $state<string | null>(null);
-  let handle: SubscriptionHandle | null = null;
+  const liveChannel = useChannel<Live>("live");
+  const activityChannel = useChannel<Activity>("activity", () => ({ range }));
+  const live = $derived(liveChannel.data);
+  const activity = $derived(activityChannel.data);
+  const now = $derived(clock.now);
 
-  $effect(() => {
-    breadcrumb.items = [{ label: "Queues", icon: "queues" }];
-    return () => {
-      breadcrumb.items = [];
-    };
+  const queues = $derived(live && activity ? queueLines(live, activity, now) : []);
+  const schedules = $derived(activity ? scheduleLines(activity, now) : []);
+  const said = $derived(activity ? screenStory(queues, schedules, activity, now) : null);
+  const stats = $derived(live && activity ? figures(queues, schedules, live, activity) : []);
+
+  /** What the address asks for, or whatever needs a look the most. */
+  const picked = $derived.by(() => {
+    const [queue, schedule] = [search.get("queue"), search.get("schedule")];
+    const asked =
+      queues.find((q) => q.name === queue) ??
+      (queue === null ? schedules.find((s) => s.name === schedule) : undefined);
+    return asked ?? queues[0] ?? schedules[0];
+  });
+  const missing = $derived.by(() => {
+    if (!live || !activity) return null;
+    const [queue, schedule] = [search.get("queue"), search.get("schedule")];
+    if (queue !== null) return queues.some((q) => q.name === queue) ? null : { kind: "queue", name: queue };
+    if (schedule === null || schedules.some((s) => s.name === schedule)) return null;
+    return { kind: "schedule", name: schedule };
   });
 
-  onMount(() => {
-    handle = realtimeClient.subscribe("queues", undefined, {
-      onSnapshot: (data) => {
-        if (Array.isArray(data)) {
-          queues = data as Queue[];
-          error = null;
-        }
-      },
-      onUpdate: (data) => {
-        if (Array.isArray(data)) {
-          queues = data as Queue[];
-        }
-      },
-      onError: (_code, message) => {
-        error = message;
-      },
+  const shownRange = $derived(activity?.range ?? range);
+  const selected = $derived(
+    !picked
+      ? ""
+      : "schedule" in picked
+        ? queuesHref({ schedule: picked.name }, shownRange)
+        : queuesHref({ queue: picked.name }, shownRange),
+  );
+  /** The queue that a schedule's runs go to, and the schedules of a queue. */
+  const related = $derived.by(() => {
+    if (!picked) return [];
+    if ("schedule" in picked) {
+      return [queuesHref({ queue: picked.schedule.queue_name ?? INTERNAL_QUEUE }, shownRange)];
+    }
+    return schedules
+      .filter((s) => (s.schedule.queue_name ?? INTERNAL_QUEUE) === picked.name)
+      .map((s) => queuesHref({ schedule: s.name }, shownRange));
+  });
+
+  let pane = $state<HTMLElement>();
+  let chartHeight = $state(0);
+  let innerHeight = $state(900);
+  // Beside a chart that goes on for long, the pane scrolls by itself.
+  const long = $derived(chartHeight > innerHeight * 1.3);
+  function onselect() {
+    // On a narrow screen it is below the chart.
+    requestAnimationFrame(() => {
+      if (pane && pane.getBoundingClientRect().top > window.innerHeight - 80) {
+        pane.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     });
-  });
-
-  onDestroy(() => {
-    handle?.dispose();
-  });
-
-  function formatRateLimit(max: number | null, period: number | null): string {
-    if (max == null || period == null) return "—";
-    return `${max} / ${formatPeriod(period)}`;
   }
 
-  function formatPeriod(seconds: number): string {
-    if (seconds < 1) return `${(seconds * 1000).toFixed(0)}ms`;
-    if (seconds < 60) return `${seconds}s`;
-    if (seconds < 3600) return `${(seconds / 60).toFixed(seconds % 60 === 0 ? 0 : 1)}m`;
-    return `${(seconds / 3600).toFixed(seconds % 3600 === 0 ? 0 : 1)}h`;
-  }
-
-  function formatNullableInt(v: number | null): string {
-    return v == null ? "—" : String(v);
-  }
-
-  function formatTimestamp(ms: number): string {
-    if (!ms) return "—";
-    return new Date(ms).toISOString().replace("T", " ").slice(0, 19) + "Z";
-  }
+  const inRange = (r: typeof range) =>
+    queuesHref({ queue: search.get("queue"), schedule: search.get("schedule") }, r);
 </script>
 
-<div class="flex flex-col gap-4 p-4 pt-0 pr-3 md:p-5 md:pt-0 md:pr-3">
-  <header class="flex min-h-9 items-center justify-between">
-    <p class="text-muted-foreground text-xs">
-      Queues registered with DBOS, with their persisted concurrency and rate-limit configuration.
-    </p>
-  </header>
+<svelte:window bind:innerHeight />
 
-  {#if error}
-    <div
-      class="border-destructive/30 bg-destructive/5 text-destructive rounded-md border p-3 text-sm"
-    >
-      {error}
+<Page title="Queues and schedules">
+  {#if live && activity && said}
+    <div class="flex flex-wrap items-start justify-between gap-x-[72px] gap-y-8">
+      <div class="max-w-[600px] min-w-0 flex-[1_1_440px] max-sm:basis-full">
+        <RunningVersion {live} />
+        <h1 class="text-[30px]/9 font-semibold tracking-[-.025em] text-balance sm:text-[34px]/10">
+          {said.title}
+        </h1>
+        <p class="text-ink-2 mt-3 text-base/[25px] text-pretty wrap-anywhere"><Words words={said.text} /></p>
+      </div>
+      <div class="max-w-[760px] min-w-0 flex-[1_1_560px] max-sm:basis-full">
+        <div class="mb-6 flex sm:justify-end"><RangeControl {range} href={inRange} /></div>
+        <div class="flex flex-wrap gap-x-7 gap-y-6">
+          {#each stats as figure (figure.label)}<Stat {...figure} fromZero />{/each}
+        </div>
+      </div>
     </div>
-  {:else if queues === null}
-    <p class="text-muted-foreground text-sm">Loading…</p>
-  {:else if queues.length === 0}
-    <p class="text-muted-foreground text-sm">No queues registered.</p>
+
+    {#if picked}
+      <div
+        class="mt-9 flex flex-wrap gap-7 transition-opacity {activityChannel.stale ? 'opacity-50' : ''}"
+        aria-busy={activityChannel.stale}
+      >
+        <div bind:clientHeight={chartHeight} class="min-w-0 flex-[3_1_760px] self-start max-[800px]:basis-full">
+          <Chart {queues} {schedules} {activity} {now} {selected} {related} {onselect} />
+        </div>
+        <aside
+          bind:this={pane}
+          aria-label="Selected {'schedule' in picked ? 'schedule' : 'queue'}"
+          class="bg-panel max-w-full min-w-0 flex-[1_1_320px] scroll-mt-5 self-start rounded-xl px-[22px] pt-5 pb-6 shadow-[0_0_0_1px_var(--line)] max-sm:basis-full min-[1172px]:sticky min-[1172px]:top-5 {long
+            ? 'min-[1172px]:max-h-[calc(100vh-40px)] min-[1172px]:overflow-y-auto'
+            : ''}"
+        >
+          {#if missing}
+            <p class="text-ink-2 mb-4 text-[13px]/[19px]">
+              There is no {missing.kind} called <span class="code text-ink text-xs wrap-anywhere">{missing.name}</span
+              >. This is the one that needs a look the most.
+            </p>
+          {/if}
+          {#if "schedule" in picked}
+            <SchedulePane schedule={picked.schedule} glyph={picked.glyph} {activity} {now} />
+          {:else}
+            <QueuePane line={picked} {activity} {live} {now} />
+          {/if}
+        </aside>
+      </div>
+    {/if}
   {:else}
-    <Card.Root class="gap-0 py-0">
-      <Table.Root>
-        <Table.Header class="bg-muted/40">
-          <Table.Row class="hover:bg-muted/40">
-            <Table.Head class="px-4">Name</Table.Head>
-            <Table.Head class="px-4 text-right">Enqueued</Table.Head>
-            <Table.Head class="px-4 text-right">Running</Table.Head>
-            <Table.Head class="px-4 text-right">Concurrency</Table.Head>
-            <Table.Head class="px-4 text-right">Worker</Table.Head>
-            <Table.Head class="px-4">Rate limit</Table.Head>
-            <Table.Head class="px-4">Flags</Table.Head>
-            <Table.Head class="px-4">Updated</Table.Head>
-          </Table.Row>
-        </Table.Header>
-        <Table.Body>
-          {#each queues as q (q.queue_id)}
-            <Table.Row>
-              <Table.Cell class="px-4 py-2 font-mono">
-                <a
-                  href="#/workflows/?queue_name={encodeURIComponent(q.name)}"
-                  class="hover:text-foreground hover:underline"
-                >
-                  {q.name}
-                </a>
-              </Table.Cell>
-              <Table.Cell class="px-4 py-2 text-right font-mono text-xs tabular-nums">
-                {#if q.enqueued > 0}
-                  <a
-                    href="#/workflows/?queue_name={encodeURIComponent(q.name)}&status=ENQUEUED"
-                    class="hover:text-foreground hover:underline"
-                  >
-                    {q.enqueued}
-                  </a>
-                {:else}
-                  <span class="text-muted-foreground">0</span>
-                {/if}
-              </Table.Cell>
-              <Table.Cell class="px-4 py-2 text-right font-mono text-xs tabular-nums">
-                {#if q.running > 0}
-                  <a
-                    href="#/workflows/?queue_name={encodeURIComponent(q.name)}&status=PENDING"
-                    class="hover:text-foreground hover:underline"
-                  >
-                    {q.running}
-                  </a>
-                {:else}
-                  <span class="text-muted-foreground">0</span>
-                {/if}
-              </Table.Cell>
-              <Table.Cell class="text-muted-foreground px-4 py-2 text-right font-mono text-xs">
-                {formatNullableInt(q.concurrency)}
-              </Table.Cell>
-              <Table.Cell class="text-muted-foreground px-4 py-2 text-right font-mono text-xs">
-                {formatNullableInt(q.worker_concurrency)}
-              </Table.Cell>
-              <Table.Cell class="text-muted-foreground px-4 py-2 font-mono text-xs">
-                {formatRateLimit(q.rate_limit_max, q.rate_limit_period_sec)}
-              </Table.Cell>
-              <Table.Cell class="px-4 py-2">
-                <div class="flex flex-wrap gap-1">
-                  {#if q.priority_enabled}
-                    <Badge class="bg-muted text-muted-foreground">priority</Badge>
-                  {/if}
-                  {#if q.partition_queue}
-                    <Badge class="bg-muted text-muted-foreground">partitioned</Badge>
-                  {/if}
-                  {#if !q.priority_enabled && !q.partition_queue}
-                    <span class="text-muted-foreground text-xs">—</span>
-                  {/if}
-                </div>
-              </Table.Cell>
-              <Table.Cell class="text-muted-foreground px-4 py-2 font-mono text-xs">
-                {formatTimestamp(q.updated_at_epoch_ms)}
-              </Table.Cell>
-            </Table.Row>
-          {/each}
-        </Table.Body>
-      </Table.Root>
-    </Card.Root>
+    <Loading error={activityChannel.error ?? liveChannel.error} />
   {/if}
-</div>
+</Page>

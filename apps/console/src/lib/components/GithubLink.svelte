@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Button } from "$lib/components/ui/button/index.js";
 
   const REPO = "tmarkovski/dbos-argus";
   const HREF = `https://github.com/${REPO}`;
@@ -39,15 +38,13 @@
   });
 </script>
 
-<Button
-  variant="ghost"
-  size="sm"
+<a
   href={HREF}
   target="_blank"
   rel="noopener noreferrer"
   title="View Argus on GitHub"
   aria-label="View Argus on GitHub"
-  class="gap-1.5"
+  class="text-ink-2 hover:text-ink flex h-9 items-center gap-1.5 rounded-lg px-2 hover:no-underline"
 >
   <svg viewBox="0 0 24 24" fill="currentColor" class="size-4" aria-hidden="true">
     <path
@@ -55,6 +52,6 @@
     />
   </svg>
   {#if stars !== null}
-    <span class="tabular-nums text-xs">★ {format(stars)}</span>
+    <span class="hidden text-xs tabular-nums lg:inline">★ {format(stars)}</span>
   {/if}
-</Button>
+</a>

@@ -78,29 +78,36 @@ The `/api/sql-diagnostics` endpoint diffs the live schema against `packages/serv
 
 - **Svelte 5 runes** (`$state`, `$props`, `$state.raw`) — *not* Svelte 4 stores. Component props are destructured from `$props()`.
 - **Tailwind v4** via `@tailwindcss/vite` plugin — no `tailwind.config.js`. Styles are imported with `@import "tailwindcss";` in `apps/console/src/app.css`.
-- **@xyflow/svelte** for workflow graphs; **elkjs** for layout (not dagre).
+- **@xyflow/svelte** for workflow graphs; **elkjs** for layout (not dagre). Every other chart is SVG or HTML drawn by hand in the components; there is no chart library.
+- **The server sends facts, the console words them.** Endpoints return counts, times and states. Headlines, the ranked list of what needs a look, and every sentence come from pure TypeScript modules in `apps/console/src/lib` (`attention.ts`, `queues.ts`, `*-story.ts`) with vitest tests beside them. They may only claim what DBOS records: not which workers listen to a queue, why a schedule didn't run, or who sent a message.
+- **Hash routes.** Build links with `apps/console/src/lib/links.ts`, and read the path and params through `routeUrl(page.url)`. In-page `#id` anchors don't work; use `scrollIntoView`.
+- **Realtime in components** goes through `useChannel<T>(channel, params)`. Numbers, durations and times are written by `lib/format.ts`, against the server's clock in `lib/clock.svelte.ts`.
 - **SvelteKit adapter-static** with `fallback: 'index.html'` — the console builds to a static SPA and is served by FastAPI via a catch-all route in `packages/server/dbos_argus/main.py`. No Node process in production.
 - **SQLAlchemy 2.x async** + asyncpg, reading directly from the DBOS system schema (`dbos.*`).
 
 ## Theming
 
-The console's visual theme is split into two files so shadcn presets can be swapped without touching app code:
+The console has a palette of its own, and the shadcn preset only supplies the radius scale and the sans font. Two files:
 
-- **`apps/console/src/theme.css`** — generated. Holds the preset's `:root` and `.dark` blocks: base palette (background/foreground/card/popover/muted/accent/border/input/ring), `--primary`, `--secondary`, `--destructive`, `--chart-1..5`, sidebar tokens, `--radius`, `--font-sans`, `--font-heading`. Header comment records the preset code. **Do not hand-edit.**
-- **`apps/console/src/app.css`** — hand-maintained. Imports `theme.css`, declares Argus-specific tokens that survive preset swaps (`--status-success/running/queued/warning/error`, `--highlight*`, `--font-mono`), registers everything in `@theme inline`, and holds `@layer base`.
+- **`apps/console/src/app.css`** — hand-maintained, and the place to change a color. `:root` and `.dark` each hold one full set of tokens: surfaces (`--canvas`, `--panel`, `--sunk`), hairlines (`--line`, `--line-2`), text (`--ink`, `--ink-2`, `--ink-3`), marks for finished work (`--bar`, `--bar-2`, `--bar-3`, `--dot`), state (`--fail`, `--run`, `--warn`, each with a `-soft` surface), and `--brand`. `@theme inline` registers them as utilities (`bg-panel`, `text-ink-2`, `border-line`); charts read the variables directly (`fill="var(--bar)"`).
+- **`apps/console/src/theme.css`** — generated from the preset. **Do not hand-edit.** `app.css` maps the names shadcn components use (`--background`, `--primary`, `--muted`, …) to its own tokens, so of this file only `--radius` and `--font-sans` still show.
 
-The console deliberately diverges from the preset's surface treatment ("canvas" redesign): `app.css` overrides `--background` (soft gray canvas), `--muted-foreground` (darker, for contrast), and points `--sidebar`/`--sidebar-accent` at the canvas/card colors. Containers are borderless white surfaces separated by `--surface-shadow` / `--surface-shadow-lg` (registered as `shadow-surface` / `shadow-surface-lg` utilities); the `ui/card` and outline-button components use them instead of `border`. Cascade gotcha: any light-mode token overridden in `app.css`'s `:root` outranks `theme.css`'s `.dark` block by source order, so its dark value must be restated in `app.css`'s `.dark` block (see `--background`, `--muted-foreground`). Preset swaps still control primary/radius/fonts/dark palette.
+Rules the screens follow:
+
+- Hue means state: red failed, blue running, amber needs a look. Finished work is gray, and there is no green. Purple is the brand's: the logo, what is selected, and the focus ring.
+- State never rests on color alone. It comes with a glyph (`Glyph.svelte`) or a word.
+- Hairlines and space instead of boxes and shadows. `shadow-lift` is for what floats above the page: tooltips and sheets.
+- Names, IDs and versions, anything that came out of the user's code, are set in Geist Mono with the `code` class.
+- A token added to `:root` needs its dark value in `.dark`.
 
 To swap to a new preset:
 
 1. Pick a preset at https://ui.shadcn.com/create — the URL ends with `?preset=<code>`.
 2. `pnpm --filter console theme:sync <code>` — regenerates `theme.css` and prints the font packages to install.
-3. Update the `@fontsource-variable/<name>` `@import` lines in `app.css` to match the new `--font-sans` / `--font-heading`, and `pnpm --filter console add/remove` the corresponding fontsource packages.
+3. Update the `@fontsource-variable/<name>` `@import` in `app.css` to match the new `--font-sans`, and `pnpm --filter console add/remove` the corresponding fontsource packages. Headings use the sans font too, so skip the preset's heading font.
 4. Verify with `pnpm run lint && pnpm run build`.
 
 The script (`apps/console/scripts/sync-theme.sh`) decodes the preset, spawns a scratch Next.js project, runs `npx shadcn apply --preset <code> --only theme`, and copies the resulting `:root`/`.dark` blocks into `theme.css`. The scratch project exists because the React shadcn CLI requires a Next/Vite project structure that `shadcn-svelte`'s `components.json` doesn't satisfy.
-
-Workflow status colors (`--status-*`) are intentionally outside the preset so SUCCESS stays green, ERROR stays red, etc. across themes. If a preset's primary clashes badly with a status hue, override the status block in `app.css`.
 
 ## CI
 
@@ -111,4 +118,4 @@ Three GitHub Actions workflows:
 
 ## Releasing
 
-Tag-driven. Bump `CHANGELOG.md` (move `[Unreleased]` → dated `[X.Y.Z]`), commit, then `git tag -m "vX.Y.Z" vX.Y.Z && git push origin vX.Y.Z`. Use `-m`: with `tag.gpgsign = true` (set globally in the maintainer's git config, not per-repo) tags become signed *annotated* tags and a bare `git tag vX.Y.Z` aborts with `fatal: no tag message?`. The `-m` form is harmless without that config, so prefer it unconditionally. Version comes from `hatch-vcs` reading the tag — nothing to bump in `pyproject.toml` or `__init__.py`. PyPI rejects re-uploading the same version, so each release must bump.
+Tag-driven. Bump `CHANGELOG.md` (move `[Unreleased]` → dated `[X.Y.Z]`), commit, then `git tag -m "vX.Y.Z" vX.Y.Z && git push origin vX.Y.Z`. Use `-m`: with `tag.gpgsign = true` (set globally in the maintainer's git config, not per-repo) tags become signed *annotated* tags and a bare `git tag vX.Y.Z` aborts with `fatal: no tag message?`. The `-m` form is harmless without that config, so prefer it unconditionally. Version comes from `hatch-vcs` reading the tag — nothing to bump in `pyproject.toml` or `__init__.py`. PyPI rejects re-uploading the same version, so each release must bump: the minor version when Argus needs a newer DBOS schema revision or breaks something people rely on, the patch version otherwise. Don't match DBOS's version numbers. See **Choosing the version number** in `CONTRIBUTING.md`.

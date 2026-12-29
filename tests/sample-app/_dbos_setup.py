@@ -3,11 +3,10 @@
 Every process in the demo:
 
 1. Calls `init_dbos(executor_id, worker_queue=...)` exactly once. This constructs
-   the DBOS singleton and configures `DBOS.listen_queues([...])` (which must run
-   BEFORE `DBOS.launch()`).
-2. Imports `workflows` so the @DBOS.workflow decorators register.
-3. Calls `DBOS.launch()`.
-4. Calls `register_queues()` to persist every queue's config into `dbos.queues`
+   the DBOS singleton, registers every workflow of the demo, and configures
+   `DBOS.listen_queues([...])` (all of which must happen BEFORE `DBOS.launch()`).
+2. Calls `DBOS.launch()`.
+3. Calls `register_queues()` to persist every queue's config into `dbos.queues`
    (must run AFTER `DBOS.launch()` — `register_queue` needs `_sys_db`).
 
 `worker_queue` names the one queue this process actually drains; pass `None` for
@@ -110,7 +109,8 @@ def init_dbos(
     *,
     worker_queue: str | None = None,
 ) -> None:
-    """Construct the DBOS singleton and configure the queue listen filter.
+    """Construct the DBOS singleton, register the workflows, and configure the
+    queue listen filter.
 
     `worker_queue` names the one queue this process should dequeue from. Pass
     `None` for enqueue-only processes — they'll be configured with an empty
@@ -133,6 +133,14 @@ def init_dbos(
             "executor_id": executor_id,
         }
     )
+
+    # DBOS computes a process's version from the workflows it has registered, and
+    # hands a queued run only to a worker on that run's version. So every process
+    # registers all of them, also the ones it never runs. If only some processes
+    # knew `scheduled`, the campaigns that `sweep_abandoned_carts` enqueues would
+    # wait forever for an `emails` worker on the metrics runner's version.
+    # `scheduled` imports the `workflows` package.
+    import scheduled  # noqa: F401
 
     _install_simulated_failure_filter()
 

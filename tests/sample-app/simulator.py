@@ -67,7 +67,7 @@ WORKER_PROFILES: list[WorkerProfile] = [
     WorkerProfile(queue="orders", spawn_period_sec=180, duration_sec=60),
     WorkerProfile(queue="billing", spawn_period_sec=300, duration_sec=30),
     WorkerProfile(queue="emails", spawn_period_sec=120, duration_sec=90),
-    WorkerProfile(queue="payments", spawn_period_sec=360, duration_sec=30),
+    WorkerProfile(queue="payments", spawn_period_sec=180, duration_sec=45),
     WorkerProfile(queue="returns", spawn_period_sec=420, duration_sec=45),
     WorkerProfile(queue="reports", spawn_period_sec=600, duration_sec=60),
 ]
@@ -264,13 +264,6 @@ def main(once: bool) -> None:
     """Long-running orchestrator that drives the Argus demo."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     init_dbos(EXECUTOR_ID, worker_queue=None)
-
-    # Import workflows BEFORE launching so the simulator's app_version hash
-    # matches the workers'. DBOS only dequeues rows whose app_version matches
-    # the live process — if the imports happen after launch, the hash differs
-    # and enqueued workflows stick in ENQUEUED forever.
-    import workflows  # noqa: F401
-
     DBOS.launch()
     register_queues()
     use_cases = _build_use_cases()
