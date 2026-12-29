@@ -63,6 +63,10 @@ runs by the call that started them, and shows what a run was doing over time.
 - Messages have no page of their own any more. Unread ones are a filter on the
   runs page, and each run shows the messages it got.
 - The server depends on `croniter`, to work out when schedules were due.
+- Version numbers mean something from 0.1.0 on. A new minor version can need a
+  newer DBOS schema or break something, and a patch version does neither, so
+  `dbos-argus~=0.1.0` is safe to pin. The PyPI page now has the table of which
+  Argus reads which database.
 
 ### Fixed
 - The sample app, and with it the demo image, runs as one application version.

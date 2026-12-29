@@ -39,6 +39,25 @@ docker run --rm -p 8090:8090 \
 
 A bare `postgresql://` URL is fine — Argus rewrites the scheme to `postgresql+asyncpg://` for you. For Azure Database for PostgreSQL hosts, `sslmode=require` is enabled by default.
 
+## Which Argus version do I need?
+
+The latest one, if your app runs on DBOS 3. Argus version numbers don't follow DBOS's: what counts is the schema revision that DBOS records in your database.
+
+```bash
+psql "$ARGUS_DATABASE_URL" -c 'SELECT version FROM dbos.dbos_migrations'
+```
+
+| Revision on Postgres | Revision on SQLite | DBOS | Use Argus |
+|---|---|---|---|
+| ≥ 109 | ≥ 109 | 3.0 or newer | latest |
+| 41 – 108 | 36 – 108 | 2.25 or newer | `0.0.40` |
+| 36 – 40 | 33 – 35 | 2.23 or newer | `0.0.28` |
+| < 36 | < 33 | older | `0.0.27` |
+
+If your database is too old for the Argus you started, the connection panel in the console (**Live**, at the top right) says so and names the version to install.
+
+From `0.1.0` on, only a new minor version can ask for a newer database, so `dbos-argus~=0.1.0` or the Docker tag `:0.1` is safe to pin.
+
 ## Configuration
 
 | | Purpose |

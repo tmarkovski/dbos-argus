@@ -46,6 +46,8 @@ See the [DBOS 3.0 upgrade guide](https://docs.dbos.dev/python/upgrading).
 
 Postgres and SQLite have separate counters because DBOS's migration lists for the two dialects diverge, so the same number means different things on each backend.
 
+From `0.1.0` on, only a new minor version can ask for a newer database, so `dbos-argus~=0.1.0` or the Docker tag `:0.1` is safe to pin.
+
 You do not have to look this up by hand. Open the connection panel in the console (click **Live** at the top right, which reads **Schema mismatch** when something is off): if the database is behind, it names the exact `pip install` line and the DBOS version to upgrade to instead. The same verdict is on `GET /api/sql-diagnostics` under `compat`, and `GET /version` reports the revision this build requires without touching the database.
 
 Each release is also validated end to end against a specific DBOS version — see the "Tested against DBOS …" line in [CHANGELOG.md](./CHANGELOG.md), or `tested_dbos_version` on `GET /version`.

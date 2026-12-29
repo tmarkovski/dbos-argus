@@ -165,13 +165,15 @@ def _missing_argus_columns(present: dict[str, set[str]]) -> set[str]:
     }
 
 
-def test_readme_table_matches_the_ladder() -> None:
-    """The README's compatibility table is the artifact users actually read, and
-    nothing else keeps it honest. Assert every step's numbers and pin appear in
-    it, so a `COMPAT_STEPS` edit can't silently leave the docs behind."""
-    readme = Path(__file__).resolve().parents[3] / "README.md"
+@pytest.mark.parametrize("path", ["README.md", "packages/server/README.md"])
+def test_readme_table_matches_the_ladder(path: str) -> None:
+    """The compatibility table, on GitHub and on PyPI, is the artifact users
+    actually read, and nothing else keeps it honest. Assert every step's numbers
+    and pin appear in it, so a `COMPAT_STEPS` edit can't silently leave the docs
+    behind."""
+    readme = Path(__file__).resolve().parents[3] / path
     section = readme.read_text().split("## Which Argus version do I need?", 1)
-    assert len(section) == 2, "README lost the compatibility section"
+    assert len(section) == 2, f"{path} lost the compatibility section"
     table = section[1].split("\n## ", 1)[0]
 
     for step in COMPAT_STEPS:
@@ -181,7 +183,7 @@ def test_readme_table_matches_the_ladder() -> None:
             assert f"≥ {step.sqlite}" in table
             continue
         assert step.max_argus_version in table, (
-            f"README table is missing the `{step.max_argus_version}` row"
+            f"{path} is missing the `{step.max_argus_version}` row"
         )
         # Each non-final step bounds a range whose upper edge is the next step's
         # revision minus one; the lower edge is the step's own revision.
