@@ -25,7 +25,7 @@ from dbos_argus.decoding import (
     value_label,
 )
 from dbos_argus.live import latest_version
-from dbos_argus.overview import group_failures, merge_versions
+from dbos_argus.overview import error_signature, group_failures, merge_versions
 from dbos_argus.phases import current_wait
 from dbos_argus.realtime.channels.overview import OverviewChannel
 
@@ -85,6 +85,33 @@ def test_group_failures_ignores_the_parts_that_vary() -> None:
         ("other", 1, "1"),
     ]
     assert groups[0].trend == [1, *[0] * 10, 1]
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ("order 81 not found", "order 97 not found"),
+        ("charge:ord-107b77b8 declined", "charge:ord-436dc59a declined"),
+        ("charge:ord-fa104923 declined", "charge:ord-436dc59a declined"),
+        ("cus_Kx9f2LmQ has no card", "cus_81hTzV0a has no card"),
+        ("no mailbox for ada@example.com", "no mailbox for g.hopper+dbos@mail.example.org"),
+        ("timed out after 900ms", "timed out after 2.5s"),
+        ("row 'b' is locked", "row 'it' is locked"),
+    ],
+)
+def test_what_varies_from_run_to_run_is_left_out(one: str, other: str) -> None:
+    assert error_signature(one) == error_signature(other)
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ("could not reach db1:5432", "could not reach cache1:6379"),
+        ("no card on file", "no mailbox on file"),
+    ],
+)
+def test_what_tells_two_errors_apart_is_kept(one: str, other: str) -> None:
+    assert error_signature(one) != error_signature(other)
 
 
 def test_group_failures_without_a_payload() -> None:

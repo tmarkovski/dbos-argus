@@ -360,13 +360,16 @@ def merge_versions(
     return out
 
 
-# Parts of an error message that change from run to run: ids, quoted values,
-# numbers. Blanked out so "order 81 not found" and "order 97 not found" group.
+# Parts of an error message that change from run to run: ids, addresses, quoted
+# values, numbers. Blanked out so "order 4a980b15 not found" and "order 81 not found"
+# group. A name keeps its letters, so "db1 is down" and "cache1 is down" don't.
 _VARIABLE_PART = re.compile(
     r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-    r"|0x[0-9a-f]+"
     r"|'[^']*'"
     r'|"[^"]*"'
+    r"|(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+    r"|(?<![0-9a-z])(?=[a-f]*\d)[0-9a-f]{6,}(?![0-9a-z])"
+    r"|(?<![0-9a-z])[a-z]*\d+(?:[.,]\d+)*[a-z][0-9a-z]*"
     r"|\d+(?:[.,]\d+)*",
     re.IGNORECASE,
 )
@@ -374,7 +377,7 @@ _VARIABLE_PART = re.compile(
 
 def error_signature(message: str | None) -> str:
     """What two errors have in common when they are the same problem."""
-    return _VARIABLE_PART.sub("…", message or "")[:200]
+    return _VARIABLE_PART.sub("…", (message or "")[:1000])[:200]
 
 
 def group_failures(rows: Sequence[FailureRow], query: OverviewQuery) -> list[FailureGroup]:
