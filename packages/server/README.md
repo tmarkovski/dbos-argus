@@ -6,9 +6,9 @@ Argus is a web dashboard for the durable workflows your DBOS apps are already ru
 
 This is the PyPI package: a FastAPI backend with the SvelteKit console SPA bundled inside the wheel. One `uvx` away.
 
-![Argus dashboard](https://raw.githubusercontent.com/tmarkovski/dbos-argus/main/docs/images/dashboard.png)
+![The overview: what needs a look, and every run of the last 24 hours](https://raw.githubusercontent.com/tmarkovski/dbos-argus/main/docs/images/dashboard.png)
 
-![Workflow detail with step graph](https://raw.githubusercontent.com/tmarkovski/dbos-argus/main/docs/images/workflow-detail.png)
+![One run on a timeline, with everything it started](https://raw.githubusercontent.com/tmarkovski/dbos-argus/main/docs/images/workflow-detail.png)
 
 > For production workflow operations, use [DBOS Conductor](https://docs.dbos.dev/production/conductor) — the DBOS-supported management service for recovery, retention, alerting, and team controls. Argus is a dev-focused companion for inspecting workflow state.
 

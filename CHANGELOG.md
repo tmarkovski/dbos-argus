@@ -5,6 +5,59 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+> **Tested against DBOS 3.9.0.** See `tested_dbos_version` in `GET /version` and `dbos-argus --version`. Argus tracks the latest DBOS schema and does not aim for backward compatibility. The minimum DBOS schema revision is unchanged (109), so any database that 0.0.41 can read still works.
+
+The console is new from the ground up. It leads with what needs a look, names
+runs by the call that started them, and shows what a run was doing over time.
+
+### Added
+- **Overview.** The headline is the most pressing thing Argus found, followed by
+  a ranked list of the rest: runs that no worker can take, queues with room that
+  nobody takes from, runs far past their usual duration or about to time out,
+  failures grouped by error, messages that came too late, and schedules that
+  didn't run. Below that, every run of the time range is a dot placed by when it
+  started and how long it took. "Now" shows what is running, waiting and due next
+  on one time axis.
+- **Run page.** One timeline for a run and everything it started, with time spent
+  queued, working and waiting told apart, long waits folded, and the steps that
+  made it take as long as it did drawn darker. The graph shows the same runs as
+  cards with their steps. The page says what a run is waiting for, which run of a
+  family failed first, and how long it usually takes. It also shows arguments,
+  users, deadlines, forks and reruns, messages, published events and streams,
+  most of which Argus didn't read before.
+- **Workflow pages.** For each workflow: how long its recent runs waited and
+  worked, what a typical run spends its time on, how durations differ by version,
+  and the runs that failed.
+- **Queues and schedules** share a page and a time axis: how long runs waited,
+  what still waits and why, when each schedule ran, and what is due next. Where
+  something can be done about it, the DBOS call is there to copy.
+- **Search** looks through run IDs, arguments, users, results, errors and
+  messages. Pasting an ID opens its run. The search and its filters are part of
+  the address, so a view can be linked to.
+- REST routes and realtime channels behind these screens: `GET /api/overview`,
+  `/api/live`, `/api/activity`, `/api/runs`, `/api/workflow-names/{name}`, and
+  `/api/workflows/{id}/input` and `/streams`. `GET /api/workflows/{id}` says more
+  about each run and what it was doing when.
+- The console notices when the Argus server stops answering. It used to go on
+  looking connected.
+
+### Changed
+- A top bar replaces the sidebar, with four places: Overview, Runs, Workflows,
+  and Queues and schedules. The console works at phone width.
+- `#/workflows/` lists workflows now, and runs moved to `#/runs/`. Old links to a
+  run, a queue's runs, schedules and messages lead to the new pages.
+- The time range is one of 1 hour, 24 hours, 7 days or 30 days on every screen,
+  in place of the date range picker.
+- The list of runs is split into unfinished, failed and finished, in place of the
+  status checkboxes. Runs that are alike share a line, which also takes the place
+  of hiding scheduled runs. Runs that another run started are found by search and
+  on the page of that run.
+- Messages have no page of their own any more. Unread ones are a filter on the
+  runs page, and each run shows the messages it got.
+- The server depends on `croniter`, to work out when schedules were due.
+
 ## [0.0.43] - 2026-12-19
 
 > **Tested against DBOS 3.9.0.** See `tested_dbos_version` in `GET /version` and `dbos-argus --version`. Argus tracks the latest DBOS schema and does not aim for backward compatibility; the dev fixture now requires `dbos>=3.9.0,<4`. The minimum DBOS schema revision is unchanged (109), so any database that 0.0.41 can read still works.
