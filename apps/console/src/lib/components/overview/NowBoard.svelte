@@ -5,7 +5,7 @@
   import { atWhen, clockSeconds, count, elapsed, shortId, when } from "$lib/format";
   import { queuesHref, runHref, runsHref } from "$lib/links";
   import { AHEAD_MS, apart, nowScale, onTheBar, thinned } from "$lib/now";
-  import { lanes, whyWaiting, type Lane } from "$lib/queues";
+  import { lanes, waitInBrief, whyWaiting, type Lane } from "$lib/queues";
   import { isOverdue, known, waitEnds } from "$lib/runs";
   import { cadence, missedInWords } from "$lib/schedules";
   import Glyph from "../Glyph.svelte";
@@ -76,11 +76,12 @@
   function reason(lane: Lane, i: number, at: number[]) {
     const before = waiting[i - 1];
     const repeated = before?.queue === lane.queue && before.reason.kind === lane.reason.kind;
-    const text = repeated ? "" : whyWaiting(lane, now);
-    const needed = text.length * PER_CHARACTER + 24;
     const [first, last] = [at[0] ?? 0, at.at(-1) ?? 0];
-    if (px(scale.now) - last > needed) return { text, left: `${last + 16}px`, right: undefined };
-    if (first > needed) return { text, left: undefined, right: `${plotWidth - first + 14}px` };
+    for (const text of repeated ? [] : [whyWaiting(lane, now), waitInBrief(lane, now)]) {
+      const needed = text.length * PER_CHARACTER + 24;
+      if (px(scale.now) - last > needed) return { text, left: `${last + 16}px`, right: undefined };
+      if (first > needed) return { text, left: undefined, right: `${plotWidth - first + 14}px` };
+    }
     return { text: "", left: undefined, right: undefined };
   }
 
@@ -228,7 +229,10 @@
                 near ? "text-ink font-semibold" : "text-ink-2",
               )}
             {:else if d.far}
-              {@render aside("No timeout set", `calc(${scale.now}% + 12px)`)}
+              {@const at = Math.max(scale.now, d.ends === null ? 0 : x(d.ends))}
+              {#if at < 88}
+                {@render aside("No timeout set", `calc(${at}% + 12px)`)}
+              {/if}
             {/if}
           {/snippet}
           {@render row(runHref(r.workflow_id), label, value, plot)}
