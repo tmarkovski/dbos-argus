@@ -42,6 +42,9 @@ runs by the call that started them, and shows what a run was doing over time.
   about each run and what it was doing when.
 - The console notices when the Argus server stops answering. It used to go on
   looking connected.
+- Errors that DBOS raises itself are put into words. A workflow that took another
+  path after a restart now says which step DBOS had on record and which one was
+  called.
 
 ### Changed
 - A top bar replaces the sidebar, with four places: Overview, Runs, Workflows,
