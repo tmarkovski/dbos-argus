@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+> **Tested against DBOS 3.9.0.** See `tested_dbos_version` in `GET /version` and `dbos-argus --version`. Argus tracks the latest DBOS schema and does not aim for backward compatibility.
+
+## [0.1.0] - 2026-12-29
+
 > **Tested against DBOS 3.9.0.** See `tested_dbos_version` in `GET /version` and `dbos-argus --version`. Argus tracks the latest DBOS schema and does not aim for backward compatibility. The minimum DBOS schema revision is unchanged (109), so any database that 0.0.41 can read still works.
 
 The console is new from the ground up. It leads with what needs a look, names
@@ -1081,7 +1085,8 @@ runs by the call that started them, and shows what a run was doing over time.
 - Workflow detail page with parent/child family DFS view, step timelines, lazy-loaded outputs, and `DBOS.sleep` / `DBOS.setEvent` decoding.
 - Single-stage Docker image at `tmarkovski/dbos-argus`, multi-arch (amd64/arm64), installed straight from PyPI.
 
-[Unreleased]: https://github.com/tmarkovski/dbos-argus/compare/v0.0.43...HEAD
+[Unreleased]: https://github.com/tmarkovski/dbos-argus/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/tmarkovski/dbos-argus/releases/tag/v0.1.0
 [0.0.43]: https://github.com/tmarkovski/dbos-argus/releases/tag/v0.0.43
 [0.0.42]: https://github.com/tmarkovski/dbos-argus/releases/tag/v0.0.42
 [0.0.41]: https://github.com/tmarkovski/dbos-argus/releases/tag/v0.0.41
