@@ -151,11 +151,17 @@ export function atWhen(ms: number, now: number): string {
   return `on ${Math.abs(days) < 7 ? formatters.weekday.format(ms) : date(ms)} at ${clock(ms)}`;
 }
 
-/** An ID short enough for a label. IDs somebody chose stay whole. */
+const UUID = /^([0-9a-f]{8})-[0-9a-f]{4}-([0-9a-f])[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{4}([0-9a-f]{8})((?:-\d+)*)$/i;
+
+/** An ID short enough for a label. IDs somebody chose stay whole.
+ *
+ * Those of version 7 begin with the time, the same for all runs of about a minute, so
+ * it's their end that tells them apart. A run started by another has the ID of that one
+ * and a number. */
 export function shortId(id: string): string {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(-\d+)*$/i.test(id)
-    ? id.slice(0, 8)
-    : id;
+  const [, start, version, end, child] = UUID.exec(id) ?? [];
+  if (start === undefined) return id;
+  return (version === "7" ? `…${end}` : start) + child;
 }
 
 /** Versions are digests of the code unless somebody names them. */

@@ -108,7 +108,10 @@ describe("short names", () => {
   it("cuts generated IDs and leaves chosen ones", () => {
     expect(shortId("9e6b8a16-3f0e-4f6a-9a53-0d7f0a5b7c21")).toBe("9e6b8a16");
     // DBOS appends the step number to a child's ID.
-    expect(shortId("9e6b8a16-3f0e-4f6a-9a53-0d7f0a5b7c21-4")).toBe("9e6b8a16");
+    expect(shortId("9e6b8a16-3f0e-4f6a-9a53-0d7f0a5b7c21-4")).toBe("9e6b8a16-4");
+    // These two were made in the same minute.
+    expect(shortId("01a2bf1f-083a-738d-9d31-530fd2547a97")).toBe("…d2547a97");
+    expect(shortId("01a2bf1f-58b7-710f-a8e6-adf430111b08-12-3")).toBe("…30111b08-12-3");
     expect(shortId("campaign-winter-2026")).toBe("campaign-winter-2026");
   });
 

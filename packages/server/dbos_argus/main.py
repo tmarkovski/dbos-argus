@@ -1047,7 +1047,8 @@ async def fetch_runs(params: RunListParams) -> RunList:
     scope = run_reads.RunScope(
         name=params.name, queue_name=params.queue_name, version=params.version
     )
-    query = (params.q or "").strip()
+    # The console shows the end of a long ID as "…d2547a97", which people paste back.
+    query = (params.q or "").strip(" …")
     rows = (
         await db.read(search_runs, scope, since_ms, query, missing=RunListRows())
         if query
