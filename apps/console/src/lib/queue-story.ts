@@ -246,6 +246,10 @@ function lastStart(backlog: QueueWait, holders: Holder[], live: Live, now: numbe
 
 // --- one queue ------------------------------------------------------------------
 
+/** Whether it is known why its runs wait. Otherwise it has room, and only hasn't been
+ * waiting for long enough to say that something is wrong. */
+const isBusy = (line: QueueLine) => line.running > 0 || line.backlog?.reason.kind !== "soon";
+
 /** Its state in a few words, for the head of the pane. */
 export function queueWord(line: QueueLine): string {
   const { backlog, waiting, running, delayed } = line;
@@ -253,7 +257,7 @@ export function queueWord(line: QueueLine): string {
     return `${InWords(backlog.count)} ${backlog.count === 1 ? "run" : "runs"} can’t start`;
   }
   if (backlog?.stuck) return "Nothing is taking its runs";
-  if (backlog) return "Busy, but moving";
+  if (backlog) return isBusy(line) ? "Busy, but moving" : "Waiting for a worker";
   const parts = [
     waiting > 0 ? `${count(waiting)} waiting` : "",
     running > 0 ? `${count(running)} running` : "",
@@ -635,12 +639,19 @@ function whatIsWrong(backedUp: QueueLine[], missed: ScheduleLine[], now: number)
   const others = stuck.length - cantStart.length - notTaken.length;
   if (others > 0) say(`${InWords(others)} more ${others === 1 ? "is" : "are"} stuck.`);
 
-  const busy = backedUp.filter((l) => !l.backlog?.stuck);
+  const early = backedUp.filter((l) => !l.backlog?.stuck && !isBusy(l));
+  const busy = backedUp.filter((l) => !l.backlog?.stuck && isBusy(l));
   if (busy.length > 0) {
     const shown = names(busy.slice(0, 3).map(link));
     const are = busy.length === 1 ? "is" : "are";
     if (busy.length > 3) say(`${InWords(busy.length)} ${stuck.length > 0 ? "others " : ""}are only busy.`);
     else say(...shown, ` ${are} ${stuck.length > 0 ? "only busy" : "busy, but moving"}.`);
+  }
+  if (early.length > 3) say(`${InWords(early.length)} more have runs waiting for a worker.`);
+  else if (early.length > 0) {
+    const [{ backlog }] = early;
+    const runs = early.length > 1 ? "runs" : backlog?.count === 1 ? "a run" : `${inWords(backlog?.count ?? 0)} runs`;
+    say(...names(early.map(link)), ` ${early.length > 1 ? "have" : "has"} ${runs} waiting for a worker.`);
   }
 
   if (missed.length > 3) {

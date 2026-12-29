@@ -329,6 +329,10 @@ describe("the headline", () => {
     expect(story(billing)).toEqual(["billing is stuck", "billing has six runs no worker can take."]);
     expect(story(crm)).toEqual(["crm is stuck", "Nothing is taking the runs on crm."]);
     expect(story(reports)).toEqual(["reports is backed up", "reports is busy, but moving."]);
+    // Free slots, and no longer than its runs often wait.
+    const [early] = [{ ...crm, queues: [{ ...crm.queues[0], usual_wait: usual(3 * MINUTE) }] }];
+    expect(story(early)).toEqual(["crm is backed up", "crm has two runs waiting for a worker."]);
+    expect(queueWord(lineOf(early))).toBe("Waiting for a worker");
     expect(story(live(), { schedules: [missed] })).toEqual([
       "nightly-report didn’t run",
       "nightly-report should have run at 02:00.",
