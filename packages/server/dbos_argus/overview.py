@@ -66,13 +66,18 @@ _MAX_FAILURES = 500
 _MAX_FAILURE_GROUPS = 20
 
 
+def range_since_ms(range_: OverviewRange, now_ms: int) -> int:
+    """Where a range starts, on every screen, so that a number and the page it leads to
+    agree. That is on a bucket boundary: a first column that covers only part of a
+    bucket would always look like a dip."""
+    spec = RANGES[range_]
+    return ((now_ms - spec.lookback_ms) // spec.bucket_ms + 1) * spec.bucket_ms
+
+
 def overview_query(range_: OverviewRange, now_ms: int) -> OverviewQuery:
     spec = RANGES[range_]
-    # Start on a bucket boundary so the first column covers a whole bucket;
-    # otherwise the left edge always looks like a dip.
-    since_ms = ((now_ms - spec.lookback_ms) // spec.bucket_ms + 1) * spec.bucket_ms
     return OverviewQuery(
-        since_ms=since_ms,
+        since_ms=range_since_ms(range_, now_ms),
         until_ms=now_ms,
         bucket_ms=spec.bucket_ms,
         slices=SPARKLINE_POINTS,

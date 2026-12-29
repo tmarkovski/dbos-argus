@@ -30,7 +30,7 @@ from .db.run_reads import (
 from .db.run_stats import group_by, percentile
 from .decoding import call_label, summarize_dbos_error, value_label
 from .live import last_own_step, latest_version
-from .overview import RANGES, OverviewRange, error_signature
+from .overview import OverviewRange, error_signature
 from .phases import RunTimes, Segment, Wait, current_wait, run_phases, run_shape
 from .usual import Usual, UsualTimes
 from .workflow_status import ACTIVE_STATUSES, ERROR_STATUSES, EXECUTING_STATUSES
@@ -588,7 +588,3 @@ def build_run_list(
         usual={k: v for k, v in usual.workflows.items() if k in names},
         searched_since_ms=rows.searched_since_ms,
     )
-
-
-def runs_since_ms(range_: OverviewRange, now_ms: int) -> int:
-    return now_ms - RANGES[range_].lookback_ms

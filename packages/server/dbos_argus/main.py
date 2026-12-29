@@ -36,7 +36,14 @@ from .decoding import (
     value_label,
 )
 from .live import EMPTY_LIVE_ROWS, Live, build_live, latest_version, read_live_rows
-from .overview import Overview, OverviewRange, build_overview, overview_query, read_unread
+from .overview import (
+    Overview,
+    OverviewRange,
+    build_overview,
+    overview_query,
+    range_since_ms,
+    read_unread,
+)
 from .phases import (
     Phase,
     RunTimes,
@@ -51,7 +58,6 @@ from .runs import (
     RunListRows,
     build_run_list,
     read_run_list,
-    runs_since_ms,
     search_runs,
 )
 from .schema_dump import load_full_dump
@@ -1009,7 +1015,7 @@ async def get_live() -> Live:
 
 async def fetch_activity(range_: OverviewRange) -> Activity:
     now_ms = _now_ms()
-    since_ms = runs_since_ms(range_, now_ms)
+    since_ms = range_since_ms(range_, now_ms)
     return build_activity(
         range_,
         since_ms,
@@ -1037,7 +1043,7 @@ class RunListParams(BaseModel):
 
 async def fetch_runs(params: RunListParams) -> RunList:
     now_ms = _now_ms()
-    since_ms = runs_since_ms(params.range, now_ms)
+    since_ms = range_since_ms(params.range, now_ms)
     scope = run_reads.RunScope(
         name=params.name, queue_name=params.queue_name, version=params.version
     )
@@ -1060,7 +1066,7 @@ async def list_runs(params: Annotated[RunListParams, Query()]) -> RunList:
 async def fetch_workflow_page(name: str, range_: OverviewRange) -> WorkflowPage | None:
     """None when no run of the range, and no unfinished one, has this name."""
     now_ms = _now_ms()
-    since_ms = runs_since_ms(range_, now_ms)
+    since_ms = range_since_ms(range_, now_ms)
     rows = await db.read(read_workflow_page, name, since_ms, missing=EMPTY_WORKFLOW_PAGE_ROWS)
     if not rows.runs:
         return None

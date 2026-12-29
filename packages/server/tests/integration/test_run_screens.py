@@ -620,6 +620,43 @@ async def test_a_fork_only_did_what_came_after_the_steps_it_took_over(
     }
 
 
+async def test_every_screen_counts_from_the_same_moment(
+    populated_db: DB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _ = populated_db
+    # Ten minutes into a half hour, which is how wide the columns of a day are.
+    now = T0 - T0 % (HOUR // 2) + 10 * 60_000
+    day_ago = now - 24 * HOUR
+    monkeypatch.setattr(main, "db", db)
+    monkeypatch.setattr(main, "_now_ms", lambda: now)
+    monkeypatch.setattr(main, "_usual", TimedCache(0))
+    await insert(
+        db,
+        "workflow_status",
+        *(
+            workflow(
+                f"day-{i}",
+                "SUCCESS",
+                day_ago + minutes * 60_000,
+                name="sync",
+                queue_name="crm",
+                started_at_epoch_ms=day_ago + minutes * 60_000 + 5,
+                completed_at=day_ago + minutes * 60_000 + 9,
+            )
+            for i, minutes in enumerate((-1, 1, 19, 21, 300))
+        ),
+    )
+
+    overview = await main.fetch_overview("24h")
+    runs_ = await main.fetch_runs(main.RunListParams(range="24h"))
+    activity = await main.fetch_activity("24h")
+    page = await main.fetch_workflow_page("sync", "24h")
+    assert page is not None
+    assert {p.since_ms for p in (overview, runs_, activity, page)} == {day_ago + 20 * 60_000}
+    assert (overview.current.started, runs_.finished.count) == (2, 2)
+    assert (activity.taken, page.stats.started) == (2, 2)
+
+
 async def test_usual_times_come_from_successful_runs(populated_db: DB) -> None:
     db, _ = populated_db
     await insert(
