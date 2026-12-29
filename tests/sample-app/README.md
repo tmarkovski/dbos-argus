@@ -70,11 +70,11 @@ Six top-level workflows, each with sub-workflows, recv calls, set_event broadcas
 | `onboard_user(email)` | `onboarding` | recv with timeout (email-verify click), sub-workflow `provision_account`, branch on timeout to `cleanup_unverified`. |
 | `fulfill_order(order_id)` | `orders` | Multi-stage pipeline. `authorize_payment` is enqueued onto the rate-limited `payments` queue. recv with timeout for delivery confirmation. |
 | `run_billing_cycle(account_id)` | `billing` | Sub-workflow `charge_card` started via `DBOS.start_workflow` (child on the parent's executor, no queue) and awaited with `handle.get_result()`. On failure: dunning state, recv waiting for retry, then second charge attempt or `mark_delinquent`. |
-| `send_campaign(campaign_id)` | `emails` | Fan-out: enqueues 5–15 `deliver_message` children onto `emails` (concurrency=20), waits for all results. |
+| `send_campaign(campaign_id)` | `campaigns` | Fan-out: enqueues 5–15 `deliver_message` children onto `emails` (concurrency=20), waits for all results. |
 | `process_return(order_id)` | `returns` | recv with timeout for ops approval; auto-decides 50/50 on timeout. Sub-workflows `issue_refund` (via `payments`) + `restock_items`. |
 | `generate_daily_report(date)` | `reports` | Long single-step job. `reports` queue has `worker_concurrency=1`, so multiple enqueues serialize visibly. |
 | `rollup_platform_metrics` | `metrics` | Cron-driven (5m). Snapshots fake platform KPIs. |
-| `sweep_abandoned_carts` | `metrics` | Cron-driven (5m). Finds stale carts and enqueues recovery `send_campaign` workflows onto the `emails` queue. |
+| `sweep_abandoned_carts` | `metrics` | Cron-driven (5m). Finds stale carts and enqueues recovery `send_campaign` workflows onto the `campaigns` queue. |
 | `reconcile_inventory` | `metrics` | Cron-driven (15m). Longer single-step job to diff inventory against the warehouse. |
 
 ## Queue topology
@@ -84,6 +84,7 @@ Six top-level workflows, each with sub-workflows, recv calls, set_event broadcas
 | `onboarding` | 5 | every 4 min | 45 s |
 | `orders` | 10 | every 3 min | 60 s |
 | `billing` | 5 | every 5 min | 30 s |
+| `campaigns` | 10 | every 2 min | 90 s |
 | `emails` | 20 | every 2 min | 90 s |
 | `payments` | 2 | every 3 min | 45 s |
 | `returns` | 5 | every 7 min | 45 s |
