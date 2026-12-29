@@ -89,6 +89,25 @@ const WORDS = { width: 190, height: 26 };
 const THINNEST = 2;
 const WIDEST = 28;
 const GRID_APART = 38;
+/** Around the column under the pointer, however far apart they are. */
+const WIDEST_BAND = 56;
+
+/** What belongs to each of `n` columns under the pointer: its share of the width, up to a
+ * limit, so that a few columns don't light up half the plot. */
+export function bandOf(i: number, n: number, width: number): { left: number; width: number } {
+  const cell = width / n;
+  const band = Math.min(cell, WIDEST_BAND);
+  return { left: i * cell + (cell - band) / 2, width: band };
+}
+
+/** The column whose band `x` is in. */
+export function columnAt(x: number, n: number, width: number): number | null {
+  const i = Math.max(0, Math.min(n - 1, Math.floor((x / width) * n)));
+  const band = bandOf(i, n, width);
+  // Bands that touch leave no gap between them, whatever the rounding.
+  const off = Math.abs(x - band.left - band.width / 2);
+  return n > 0 && off <= band.width / 2 + 0.01 ? i : null;
+}
 
 const busy = (r: PageRun) => r.work_ms + r.queued_ms;
 

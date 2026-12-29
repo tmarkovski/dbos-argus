@@ -6,7 +6,7 @@
   import { clock, count, duration, shortVersion } from "$lib/format";
   import { runHref, runsHref } from "$lib/links";
   import { isRunning, statusWord } from "$lib/runs";
-  import { belowTheLine, columns, columnTicks, deployLines, spentOn, waitWord } from "$lib/workflow-plots";
+  import { bandOf, belowTheLine, columnAt, columns, columnTicks, deployLines, spentOn, waitWord } from "$lib/workflow-plots";
   import { mostlyQueuedFor } from "$lib/workflow-story";
   import PlotTooltip from "../PlotTooltip.svelte";
 
@@ -18,7 +18,6 @@
   const plot = $derived(columns(page, across));
   const ticks = $derived(columnTicks(plot, page, across));
   const deploys = $derived(deployLines(plot, page, across));
-  const cell = $derived(across / plot.runs.length);
   const waiting = $derived(waitWord(page.steps));
   const queuedFor = $derived(mostlyQueuedFor(plot.runs));
   const all = $derived(Math.max(page.stats.started, page.runs.length));
@@ -29,13 +28,13 @@
     hot = null;
   });
   const run = $derived(hot === null ? undefined : plot.runs[hot]);
+  const band = $derived(hot === null ? null : bandOf(hot, plot.runs.length, across));
 
   // A finger has no hover: the first tap shows a run, the second opens it.
   let justShown = false;
   function point(e: PointerEvent & { currentTarget: HTMLElement }) {
     const box = e.currentTarget.getBoundingClientRect();
-    const i = Math.floor(((e.clientX - box.left) / box.width) * plot.runs.length);
-    const found = Math.max(0, Math.min(plot.runs.length - 1, i));
+    const found = columnAt(e.clientX - box.left, plot.runs.length, box.width);
     if (e.type === "pointerdown") justShown = e.pointerType === "touch" && found !== hot;
     hot = found;
   }
@@ -94,7 +93,7 @@
     <!-- The list of runs has everything that is in here, for whoever can't point. -->
     <div
       role="presentation"
-      class="absolute inset-x-0 -top-5 bottom-0 cursor-pointer"
+      class="absolute inset-x-0 -top-5 bottom-0 {run ? 'cursor-pointer' : ''}"
       onpointermove={point}
       onpointerdown={point}
       onpointerleave={(e) => e.pointerType === "mouse" && (hot = null)}
@@ -107,8 +106,8 @@
           : "How long each run worked and was queued."}
         class="absolute inset-x-0 top-5 bottom-0 h-[calc(100%-20px)] w-full overflow-visible"
       >
-        {#if hot !== null}
-          <rect x={hot * cell} y="-20" width={cell} height={plot.height + 20} fill="var(--sunk)" />
+        {#if band}
+          <rect x={band.left} y="-20" width={band.width} height={plot.height + 20} fill="var(--sunk)" />
         {/if}
         <path d={plot.paths.wait} fill="var(--bar-3)" />
         <path d={plot.paths.work} fill="var(--bar)" />
@@ -166,9 +165,9 @@
       {/if}
     {/each}
 
-    {#if run && hot !== null}
+    {#if run && band}
       {@const spent = spentOn(run)}
-      <PlotTooltip x={(hot + 0.5) * cell} y={plot.base} within={across} below={plot.twoSided}>
+      <PlotTooltip x={band.left + band.width / 2} y={plot.base} within={across} below={plot.twoSided}>
         <span class="block text-lg/6 font-semibold">
           {duration(run.queued_ms + run.work_ms + run.wait_ms)}
         </span>

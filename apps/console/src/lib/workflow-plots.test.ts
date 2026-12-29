@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { PageRun } from "./api";
 import { appVersion, HOUR, MINUTE, NOW, pageRun, SECOND, typical, workflowPage } from "./fixtures.js";
 import {
+  bandOf,
   belowTheLine,
+  columnAt,
   columns,
   columnTicks,
   deployLines,
@@ -99,6 +101,22 @@ describe("a column for every run", () => {
     expect(at(many(10, 5 * HOUR, waiting))).toBe(0);
     expect(at([...many(2, 5 * HOUR, deep), ...many(8, 4 * HOUR, shallow)])).toBeCloseTo(244);
     expect(at(many(10, 5 * HOUR, deep))).toBeNull();
+  });
+});
+
+describe("the column under the pointer", () => {
+  it("has its share of the width when there are many", () => {
+    expect(bandOf(3, 100, WIDTH)).toEqual({ left: 36, width: 12 });
+    // No pixel is left out.
+    const found = Array.from({ length: WIDTH + 1 }, (_, x) => columnAt(x, 700, WIDTH));
+    expect(found).not.toContain(null);
+    expect([found[0], found[WIDTH]]).toEqual([0, 699]);
+  });
+
+  it("doesn't reach far from the column when there are few", () => {
+    expect(bandOf(0, 1, WIDTH)).toEqual({ left: 572, width: 56 });
+    expect(bandOf(1, 2, WIDTH)).toEqual({ left: 872, width: 56 });
+    expect([200, 290, 600, 910].map((x) => columnAt(x, 2, WIDTH))).toEqual([null, 0, null, 1]);
   });
 });
 
