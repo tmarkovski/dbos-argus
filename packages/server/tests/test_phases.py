@@ -66,7 +66,7 @@ def test_nothing_happened_before_the_run_was_created() -> None:
     # A fork goes on with a sleep of the run it was forked from.
     steps = [step(2, "DBOS.sleep", 300, 5_000, wake=5_000), step(3, "send", 5_000, 5_400)]
     assert phases(done(1_000, 1_000, 5_400), steps) == [
-        ("wait", 1_000, 5_000),
+        ("sleep", 1_000, 5_000),
         ("work", 5_000, 5_400),
     ]
 
@@ -92,7 +92,7 @@ def test_message_wait_swallows_its_timeout() -> None:
     steps = [step(1, "DBOS.recv", 100, 700), step(2, "DBOS.sleep", 101, 101, wake=60_100)]
     assert phases(done(0, 100, 800), [*steps, step(3, "a", 700, 800)]) == [
         ("queued", 0, 100),
-        ("wait", 100, 700),
+        ("message", 100, 700),
         ("work", 700, 800),
     ]
 
@@ -103,16 +103,49 @@ def test_pending_wait_goes_on() -> None:
     assert phases(running(), steps, 5_000) == [
         ("queued", 0, 10),
         ("work", 10, 20),
-        ("wait", 25, None),
+        ("message", 25, None),
     ]
     # Past its timeout and nothing recorded since: working again.
     assert phases(running(), steps, 61_000)[-1] == ("running", 60_000, None)
 
 
+def test_message_wait_began_before_its_worker_was_restarted() -> None:
+    # Recovered at 90 s, the recv returned at once: the message was there by then. DBOS
+    # records it with the start of that attempt. The timeout is still the first one's.
+    steps = [
+        step(1, "a", 10, 20),
+        step(2, "DBOS.recv", 90_000, 90_010),
+        step(3, "DBOS.sleep", 30, 30, wake=120_030),
+        step(4, "b", 90_010, 90_200),
+    ]
+    assert phases(done(0, 89_990, 90_200), steps) == [
+        ("queued", 0, 10),
+        ("work", 10, 20),
+        ("message", 30, 90_010),
+        ("work", 90_010, 90_200),
+    ]
+    # The same when nothing came before it.
+    alone = [step(1, "DBOS.recv", 90_000, 90_010), step(2, "DBOS.sleep", 30, 30, wake=120_030)]
+    assert phases(done(0, 89_990, 90_010), alone) == [("queued", 0, 30), ("message", 30, 90_010)]
+
+
+def test_message_wait_that_was_cut_off() -> None:
+    steps = [step(1, "a", 10, 20), step(3, "DBOS.sleep", 25, 25, wake=60_000)]
+    assert phases(done(0, 10, 9_000, "CANCELLED"), steps)[-1] == ("message", 25, 9_000)
+    # A sleep has an id of its own and nothing missing before it.
+    steps = [step(1, "a", 10, 20), step(2, "DBOS.sleep", 25, 60_000, wake=60_000)]
+    assert phases(done(0, 10, 9_000, "CANCELLED"), steps)[-1] == ("sleep", 25, 9_000)
+
+
+def test_a_message_that_came_ends_the_wait_before_its_timeout() -> None:
+    steps = [step(1, "DBOS.recv", 10, 500), step(2, "DBOS.sleep", 11, 11, wake=60_000)]
+    assert phases(running(), steps, 5_000)[1:] == [("message", 10, 500), ("running", 500, None)]
+
+
 def test_sleep_ends_when_the_next_step_begins() -> None:
     steps = [step(1, "DBOS.sleep", 10, 5_000, wake=5_000), step(2, "a", 3_000, 3_100)]
     assert phases(running(), steps, 4_000)[1:] == [
-        ("wait", 10, 3_000),
+        ("sleep", 10, 3_000),
         ("work", 3_000, 3_100),
         ("running", 3_100, None),
     ]

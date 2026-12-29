@@ -19,7 +19,16 @@ from .db.run_reads import PayloadRow, RerunRow, RunRecord
 from .db.run_stats import percentile, summarize
 from .decoding import call_label, summarize_dbos_error
 from .overview import AppVersion, OverviewRange, RunStats, latest_version, to_run_stats
-from .phases import MESSAGE_WAITS, Phase, PhaseKind, RunTimes, run_phases, sleep_wake_ms
+from .phases import (
+    MESSAGE_WAITS,
+    Phase,
+    PhaseKind,
+    RunTimes,
+    is_timeout,
+    message_wait,
+    run_phases,
+    sleep_wake_ms,
+)
 from .workflow_status import ACTIVE_STATUSES, ERROR_STATUSES
 
 # Newest runs whose steps are read. Past this a column would be thinner than a pixel.
@@ -151,21 +160,6 @@ def _spent(phases: Sequence[Phase], kind: PhaseKind, now_ms: int) -> int:
     )
 
 
-def _message_wait(steps: Sequence[StepRow], index: int) -> tuple[int | None, int | None]:
-    """(how long this message wait took, its timeout). The timeout is on record as
-    a sleep that begins inside the wait."""
-    s = steps[index]
-    if s.started_at_epoch_ms is None or s.completed_at_epoch_ms is None:
-        return None, None
-    took = s.completed_at_epoch_ms - s.started_at_epoch_ms
-    if index + 1 < len(steps):
-        wake = sleep_wake_ms(steps[index + 1])
-        following = steps[index + 1].started_at_epoch_ms
-        if wake is not None and following is not None and following <= s.completed_at_epoch_ms:
-            return took, wake - s.started_at_epoch_ms
-    return took, None
-
-
 def _page_run(r: RunRecord, rows: WorkflowPageRows, now_ms: int) -> tuple[PageRun, int | None]:
     steps = rows.steps.get(r.workflow_uuid, [])
     phases = run_phases(
@@ -178,9 +172,12 @@ def _page_run(r: RunRecord, rows: WorkflowPageRows, now_ms: int) -> tuple[PageRu
     limit: int | None = None
     for i, s in enumerate(steps):
         if s.function_name in MESSAGE_WAITS:
-            took, timeout = _message_wait(steps, i)
-            if took is not None and timeout is not None and took >= timeout - _LIMIT_SLACK_MS:
-                timed_out, limit = max(timed_out or 0, took), max(limit or 0, timeout)
+            (began, gives_up), done = message_wait(steps, i), s.completed_at_epoch_ms
+            if began is None or gives_up is None or done is None:
+                continue
+            if done >= gives_up - _LIMIT_SLACK_MS:
+                timed_out = max(timed_out or 0, done - began)
+                limit = max(limit or 0, gives_up - began)
 
     behind: dict[str | None, int] = defaultdict(int)
     child_of = {s.function_id: s.child_workflow_id for s in steps}
@@ -188,7 +185,8 @@ def _page_run(r: RunRecord, rows: WorkflowPageRows, now_ms: int) -> tuple[PageRu
         if p.kind == "queued" and p.function_id is not None and p.end_ms is not None:
             child = child_of.get(p.function_id)
             behind[rows.child_names.get(child or "")] += p.end_ms - p.start_ms
-    queued, waited = _spent(phases, "queued", now_ms), _spent(phases, "wait", now_ms)
+    queued = _spent(phases, "queued", now_ms)
+    waited = _spent(phases, "sleep", now_ms) + _spent(phases, "message", now_ms)
     ended = r.completed_ms if r.completed_ms and r.status not in ACTIVE_STATUSES else now_ms
     most = max(behind.items(), key=lambda kv: kv[1], default=None)
     return (
@@ -235,11 +233,12 @@ def _typical_steps(rows: WorkflowPageRows, detailed: Sequence[RunRecord]) -> lis
             if begin is None:
                 continue
             if name in MESSAGE_WAITS:
-                kind = "message"
+                kind, begin = "message", message_wait(steps, i)[0] or begin
             elif name == "DBOS.sleep":
                 wake = sleep_wake_ms(s)
-                inside = i > 0 and steps[i - 1].function_name in MESSAGE_WAITS
-                if inside or wake is None or wake - begin < 1000:
+                if is_timeout(s, steps[i - 1] if i else None):
+                    continue
+                if wake is None or wake - begin < 1000:
                     continue
                 kind, end = "sleep", wake
             elif s.child_workflow_id and name != "DBOS.getResult":

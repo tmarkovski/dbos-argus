@@ -15,6 +15,8 @@ export type StepItem = {
   failed: boolean;
   took: string;
   live: boolean;
+  /** How long a sleep was meant to be, or a wait for a message that hasn't come. */
+  limit: string | null;
 };
 
 export function stepItems(run: Run, now: number): StepItem[] {
@@ -60,6 +62,7 @@ export function stepItems(run: Run, now: number): StepItem[] {
         : start && end
           ? Date.parse(end) - Date.parse(start)
           : null;
+    const asked = step.sleep_requested_ms;
     items.push({
       ...empty(`step ${step.function_id}`),
       name: text,
@@ -68,6 +71,12 @@ export function stepItems(run: Run, now: number): StepItem[] {
       failed: step.has_error,
       took: ms === null ? "" : live ? soFar(ms) : duration(ms),
       live,
+      limit:
+        asked === null
+          ? null
+          : piece?.kind === "message"
+            ? `It was going to wait for ${duration(asked)} at most.`
+            : `It was asked to last ${duration(asked)}.`,
     });
   }
   // Started without a step of its own: from inside a step, or by a client.
@@ -99,4 +108,5 @@ const empty = (key: string): StepItem => ({
   failed: false,
   took: "",
   live: false,
+  limit: null,
 });

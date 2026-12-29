@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from .db.rows import StepRow
 from .workflow_status import ACTIVE_STATUSES, EXECUTING_STATUSES
 
-PhaseKind = Literal["queued", "work", "failed", "child", "wait", "running"]
+PhaseKind = Literal["queued", "work", "failed", "child", "sleep", "message", "running"]
 
 # Steps that park a workflow until something happens elsewhere.
 MESSAGE_WAITS = ("DBOS.recv", "DBOS.getEvent")
@@ -75,27 +75,62 @@ def sleep_wake_ms(step: StepRow) -> int | None:
     return round(min(plausible)) if plausible else None
 
 
-def current_wait(steps: Sequence[StepRow], now_ms: int) -> Wait | None:
-    """What a workflow is parked on, judging by its last two recorded steps.
+def is_timeout(step: StepRow, previous: StepRow | None) -> bool:
+    """Whether a sleep is the timeout of the message wait before it. `recv` and
+    `get_event` always take two function ids, the second one for this."""
+    return (
+        step.function_name == "DBOS.sleep"
+        and previous is not None
+        and previous.function_name in MESSAGE_WAITS
+        and previous.function_id == step.function_id - 1
+    )
 
-    `recv` and `get_event` take function id n, but record nothing under it until
-    they return. What shows up first is their timeout, as a sleep at n + 1 that
-    completes instantly. A real sleep has no such gap before it and is recorded
-    as completing when it will wake."""
-    if not steps:
+
+def message_wait(steps: Sequence[StepRow], index: int) -> tuple[int | None, int | None]:
+    """When the message wait at `index` began, and when it was going to give up.
+
+    DBOS records the wait with the start of the attempt that saw its end. If a worker
+    stopped in the middle, only the timeout still says when it really began."""
+    began = steps[index].started_at_epoch_ms
+    following = steps[index + 1] if index + 1 < len(steps) else None
+    if following is None or not is_timeout(following, steps[index]):
+        return began, None
+    noted = following.started_at_epoch_ms
+    if began is not None and noted is not None:
+        began = min(began, noted)
+    return began, sleep_wake_ms(following)
+
+
+def _sleep_kind(steps: Sequence[StepRow], index: int) -> Literal["sleep", "message"]:
+    """What a sleep stands for: itself, or a message wait that hasn't returned.
+
+    `recv` and `get_event` take function id n, but record nothing under it until they
+    return. What shows up first is their timeout, as a sleep at n + 1 that completes
+    instantly. A real sleep has no such gap before it and is recorded as completing when
+    it will wake."""
+    step = steps[index]
+    wake, done = sleep_wake_ms(step), step.completed_at_epoch_ms
+    completes_on_wake = wake is not None and done is not None and done >= wake - 1000
+    previous_recorded = step.function_id == 1 or (
+        index > 0 and steps[index - 1].function_id == step.function_id - 1
+    )
+    return "sleep" if completes_on_wake or previous_recorded else "message"
+
+
+def current_wait(steps: Sequence[StepRow], now_ms: int) -> Wait | None:
+    """What a run is parked on, judging by its last two recorded steps."""
+    if not steps or is_timeout(steps[-1], steps[-2] if len(steps) > 1 else None):
         return None
-    last = steps[-1]
-    until_ms = sleep_wake_ms(last)
+    until_ms = sleep_wake_ms(steps[-1])
     if until_ms is None or until_ms <= now_ms:
         return None
-    completes_on_wake = (
-        last.completed_at_epoch_ms is not None and last.completed_at_epoch_ms >= until_ms - 1000
-    )
-    previous_recorded = last.function_id == 1 or (
-        len(steps) > 1 and steps[-2].function_id == last.function_id - 1
-    )
-    kind = "sleep" if completes_on_wake or previous_recorded else "message"
-    return Wait(kind=kind, until_ms=until_ms)
+    return Wait(kind=_sleep_kind(steps, len(steps) - 1), until_ms=until_ms)
+
+
+def _began_ms(steps: Sequence[StepRow], index: int) -> int:
+    if steps[index].function_name in MESSAGE_WAITS:
+        return message_wait(steps, index)[0] or 0
+    return steps[index].started_at_epoch_ms or 0
 
 
 def run_phases(
@@ -119,7 +154,7 @@ def run_phases(
 
     # A restarted run's dispatch time is its latest one, which lands after steps
     # that earlier attempts recorded.
-    first_step = max(timed[0].started_at_epoch_ms or 0, run.created_ms) if timed else None
+    first_step = max(_began_ms(timed, 0), run.created_ms) if timed else None
     began = min(
         t for t in (run.dispatched_ms, first_step, end_ms if not timed else None) if t is not None
     )
@@ -134,34 +169,27 @@ def run_phases(
     parked = current_wait(timed, now_ms) if active else None
     last_ms = began
     for i, step in enumerate(timed):
+        if is_timeout(step, timed[i - 1] if i else None):
+            continue
         # A fork also waits out a sleep that began before it existed.
-        start = max(step.started_at_epoch_ms or 0, run.created_ms)
+        start = max(_began_ms(timed, i), run.created_ms)
         stop = step.completed_at_epoch_ms if step.completed_at_epoch_ms is not None else start
-        previous = timed[i - 1] if i else None
         is_last = i == len(timed) - 1
 
+        kind: PhaseKind
         if step.function_name == "DBOS.sleep":
-            # The timeout of a message wait that has since returned.
-            if (
-                previous is not None
-                and previous.function_name in MESSAGE_WAITS
-                and (previous.started_at_epoch_ms or 0)
-                <= start
-                <= (previous.completed_at_epoch_ms or start)
-            ):
-                continue
+            kind = _sleep_kind(timed, i)
             if is_last and parked is not None:
                 out.append(
-                    Phase(kind="wait", start_ms=start, end_ms=None, function_id=step.function_id)
+                    Phase(kind=kind, start_ms=start, end_ms=None, function_id=step.function_id)
                 )
                 last_ms = max(last_ms, start)
                 continue
             wake = sleep_wake_ms(step)
             following = timed[i + 1].started_at_epoch_ms if not is_last else end_ms
             stop = min(max(wake if wake is not None else stop, stop), following or end_ms)
-            kind: PhaseKind = "wait"
         elif step.function_name in MESSAGE_WAITS:
-            kind = "wait"
+            kind = "message"
         elif step.function_name in CHILD_WAITS:
             picked_up = child_started_ms.get(step.child_workflow_id or "")
             if picked_up is not None and start < picked_up < stop:
@@ -195,7 +223,8 @@ _SEGMENT: dict[PhaseKind, SegmentKind] = {
     "queued": "q",
     "work": "k",
     "child": "k",
-    "wait": "h",
+    "sleep": "h",
+    "message": "h",
     "failed": "f",
     "running": "r",
 }

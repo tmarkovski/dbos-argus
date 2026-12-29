@@ -117,7 +117,7 @@ function piecesOf(run: Run, runs: Map<string, Run>): Piece[] {
     }
     pieces.push({
       run,
-      kind: kindOf(phase, step, run),
+      kind: step && isChildWait(step) ? "child" : phase.kind,
       start: phase.start_ms,
       end: phase.end_ms,
       step,
@@ -132,14 +132,6 @@ function piecesOf(run: Run, runs: Map<string, Run>): Piece[] {
     if (pending) [last.kind, last.child] = ["child", pending];
   }
   return withoutHoles(run, pieces);
-}
-
-function kindOf(phase: Phase, step: RunStep | null, run: Run): PieceKind {
-  if (step && isChildWait(step)) return "child";
-  if (phase.kind !== "wait") return phase.kind;
-  const parked = phase.end_ms === null ? run.record.wait : null;
-  if (parked) return parked.kind;
-  return step?.function_name === "DBOS.sleep" ? "sleep" : "message";
 }
 
 function withoutHoles(run: Run, pieces: Piece[]): Piece[] {

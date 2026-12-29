@@ -124,7 +124,7 @@
             </ul>
           {/if}
           {#if open && item.step}
-            {@const { function_id, error_type, error_message, sleep_requested_ms, has_output } = item.step}
+            {@const { function_id, error_type, error_message, has_output } = item.step}
             <div class="pt-0.5 pb-3" use:reveal>
               {#if item.step.copied && run.record.forked_from}
                 <p class="text-ink-2 mb-2">
@@ -140,8 +140,8 @@
                   message={error_message}
                   url={stepResultUrl(run.id, function_id)}
                 />
-              {:else if sleep_requested_ms !== null}
-                <p class="text-ink-2">It was asked to last {duration(sleep_requested_ms)}.</p>
+              {:else if item.limit !== null}
+                <p class="text-ink-2">{item.limit}</p>
               {:else if has_output}
                 <Stored small title="Returned" url={stepResultUrl(run.id, function_id)} field="output" />
               {:else}

@@ -209,6 +209,8 @@ WAKE = T0 + 60_000
         ([step(3, "DBOS.sleep", wake=WAKE / 1000)], "message"),
         # A step running alongside a real sleep also leaves a gap.
         ([step(3, "DBOS.sleep", wake=WAKE / 1000, completed=WAKE)], "sleep"),
+        # The recv has returned, so its timeout no longer matters.
+        ([step(1, "DBOS.recv"), step(2, "DBOS.sleep", wake=WAKE / 1000)], None),
         ([step(1, "a")], None),
         ([], None),
     ],

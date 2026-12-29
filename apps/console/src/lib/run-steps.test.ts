@@ -74,3 +74,16 @@ it("doesn't list how long a message was waited for at most", () => {
   const items = stepItems(buildFamily(detail).get("a") as Run, NOW);
   expect(items.map((i) => i.name)).toEqual(["Waited for a message"]);
 });
+
+it("tells a sleep from a wait for a message that was cut off", () => {
+  const asked = { sleep_requested_ms: 120 * SECOND };
+  const detail = family({
+    a: { at: [0, 0, 60], status: "CANCELLED", steps: [["DBOS.sleep", 0, 10, asked], ["DBOS.sleep", 10, 60, asked]] },
+  });
+  detail.family[0].phases[1].kind = "message";
+  const items = stepItems(buildFamily(detail).get("a") as Run, NOW);
+  expect(items.map((i) => [i.name, i.took, i.limit])).toEqual([
+    ["Asleep", "10 s", "It was asked to last 2 min."],
+    ["Waited for a message", "50 s", "It was going to wait for 2 min at most."],
+  ]);
+});

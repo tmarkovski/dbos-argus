@@ -433,6 +433,13 @@ const stepsOf = (id: string, { steps = [] }: Sketch): RunStep[] =>
     ...more,
   }));
 
+const WAITS: Record<string, Phase["kind"]> = {
+  "DBOS.sleep": "sleep",
+  "DBOS.recv": "message",
+  "DBOS.getEvent": "message",
+  "DBOS.getResult": "child",
+};
+
 function phasesOf({ at: [queued, began, ended], status, steps = [], more = {} }: Sketch): Phase[] {
   const ms = (seconds: number | null) => (seconds === null ? null : START + seconds * SECOND);
   const phase = (kind: Phase["kind"], from: number, to: number | null, function_id: number | null = null) =>
@@ -443,12 +450,11 @@ function phasesOf({ at: [queued, began, ended], status, steps = [], more = {} }:
   let last = began;
   steps.forEach(([name, from, to, step], i) => {
     if (step?.copied) return;
-    const waits = ["DBOS.sleep", "DBOS.recv", "DBOS.getEvent"].includes(name);
-    const kind = step?.has_error ? "failed" : waits ? "wait" : name === "DBOS.getResult" ? "child" : "work";
+    const kind = step?.has_error ? "failed" : (WAITS[name] ?? "work");
     out.push(phase(kind, from, to, step?.function_id ?? i + 1));
     last = to;
   });
-  if (ended === null) out.push(phase(more.wait ? "wait" : "running", last, null));
+  if (ended === null) out.push(phase(more.wait?.kind ?? "running", last, null));
   else if (steps.length === 0) out.push(phase(status === "ERROR" ? "failed" : "work", began, ended));
   return out;
 }

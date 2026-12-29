@@ -427,7 +427,7 @@ export type RunStep = {
 /** A stretch of a run. Without an end it is still going on; without a step it is time
  * in the queue, or whatever the run has been doing since its last recorded step. */
 export type Phase = {
-  kind: "queued" | "work" | "failed" | "child" | "wait" | "running";
+  kind: "queued" | "work" | "failed" | "child" | "sleep" | "message" | "running";
   start_ms: number;
   end_ms: number | null;
   function_id: number | null;
