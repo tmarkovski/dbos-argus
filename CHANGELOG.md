@@ -71,6 +71,9 @@ runs by the call that started them, and shows what a run was doing over time.
   Argus reads which database.
 
 ### Fixed
+- On SQLite, closing or reloading a page while Argus was reading could leave the
+  database locked, and the DBOS app couldn't write to it until Argus let go or
+  was restarted. Argus now finishes a read that it has begun.
 - The sample app, and with it the demo image, runs as one application version.
   The campaigns that its cart sweep starts used to wait forever for a worker.
 - The sample app's `process_return` and `send_campaign` roll their dice in a step,
