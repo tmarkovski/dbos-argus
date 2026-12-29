@@ -215,6 +215,30 @@ async def test_search_looks_inside_payloads(populated_db: DB) -> None:
     assert via_message.matched_message == 'note signed_by: "front desk"'
 
 
+async def test_search_takes_a_short_id_as_the_console_shows_it(
+    populated_db: DB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _ = populated_db
+    monkeypatch.setattr(main, "db", db)
+    monkeypatch.setattr(main, "_now_ms", lambda: NOW)
+    monkeypatch.setattr(main, "_usual", TimedCache(0))
+    run = "01a2bf1f-e616-7459-ab05-ca8fd2547a97"
+    await insert(
+        db,
+        "workflow_status",
+        workflow(run, "SUCCESS", T0 + 5, completed_at=T0 + 9),
+        workflow(f"{run}-3", "SUCCESS", T0 + 6, completed_at=T0 + 9),
+    )
+
+    async def found(q: str) -> set[str]:
+        listed = await main.fetch_runs(main.RunListParams(range="24h", q=q))
+        rows = [*listed.finished.runs, *(r for f in listed.finished.folds for r in f.runs)]
+        return {r.workflow_id for r in rows}
+
+    assert await found("…d2547a97") == {run, f"{run}-3"}
+    assert await found(" …d2547a97-3 ") == {f"{run}-3"}
+
+
 async def test_overview_messages_name_the_run_they_went_to(populated_db: DB) -> None:
     db, _ = populated_db
     await seed_runs(db)
