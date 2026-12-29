@@ -85,7 +85,7 @@ Six top-level workflows, each with sub-workflows, recv calls, set_event broadcas
 | `orders` | 10 | every 3 min | 60 s |
 | `billing` | 5 | every 5 min | 30 s |
 | `emails` | 20 | every 2 min | 90 s |
-| `payments` | 2 | every 6 min | 30 s |
+| `payments` | 2 | every 3 min | 45 s |
 | `returns` | 5 | every 7 min | 45 s |
 | `reports` | 1 | every 10 min | 60 s |
 | `metrics` | 50 | continuous (`argus-metrics-runner`) | continuous |
