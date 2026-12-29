@@ -149,7 +149,7 @@
   </div>
 
   <div class="-mx-2 overflow-x-auto" bind:this={scroller}>
-    <div class="relative min-w-[820px] [--labels:150px] md:min-w-[1080px] md:[--labels:320px]">
+    <div class="relative min-w-[820px] [--labels:150px] md:min-w-[1140px] md:[--labels:380px]">
       <!-- Scale and grid, behind everything. -->
       <div class="absolute inset-y-0 right-0 left-[var(--labels)]" bind:clientWidth={plotWidth}>
         {#each scale.marks as mark (mark.label + (mark.x > scale.now))}
@@ -253,19 +253,13 @@
           {@const at = rings(lane.runs.map((r) => r.created_ms).sort((a, b) => a - b))}
           {@const why = reason(lane, i, at)}
           {#snippet label()}
-            <span class="code max-w-full flex-none truncate text-[12.5px] font-medium max-md:text-xs md:max-w-[75%]">{lane.queue ?? "no queue"}</span>
+            <span class="code max-w-full truncate text-[12.5px] font-medium max-md:text-xs" title={lane.queue}>{lane.queue ?? "no queue"}</span>
             {#if lane.partition !== null}
-              <span class="code text-ink-3 min-w-0 truncate text-xs max-md:hidden">{lane.partition}</span>
+              <span class="code text-ink-3 min-w-0 shrink-[20] truncate text-xs max-md:hidden">{lane.partition}</span>
             {/if}
             {#if lane.slots}
               <span class="flex max-md:hidden">
-                <QueueSlots
-                  used={lane.slots.used}
-                  total={lane.slots.total ?? lane.slots.perWorker}
-                  size={8.5}
-                  max={6}
-                  outline="var(--ink-3)"
-                />
+                <QueueSlots used={lane.slots.used} total={lane.slots.total ?? lane.slots.perWorker} counted={false} />
               </span>
             {/if}
           {/snippet}

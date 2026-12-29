@@ -37,8 +37,7 @@
   const past = $derived(line.past);
   const dots = $derived(waitDots(past?.waits ?? []));
   const limits = $derived(line.limits);
-  const limit = $derived(line.slots.total ?? line.slots.perWorker);
-  const total = $derived(limit === null ? null : Math.max(limit, line.slots.used));
+  const total = $derived(line.slots.total ?? line.slots.perWorker);
   const partitions = $derived(line.live?.partitions ?? []);
   const rate = $derived(
     limits?.rate_limit_max && limits.rate_limit_period_sec
@@ -71,8 +70,8 @@
 
 <h3 class={heading}>Slots</h3>
 <div class="text-ink-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]/[19px]">
-  {#if total !== null && total <= 20}
-    <QueueSlots used={line.slots.used} {total} size={8.5} max={20} outline="var(--ink-3)" />
+  {#if total !== null}
+    <QueueSlots used={line.slots.used} {total} counted={false} />
   {/if}
   <span>{slotsInWords(line)}</span>
 </div>
@@ -106,12 +105,10 @@
       <li class="flex min-h-6 items-center gap-3 text-xs">
         <span class="code w-20 truncate" title={p.key}>{p.key}</span>
         <QueueSlots
-          used={own === null ? 0 : slots.used}
-          total={own === null ? null : Math.max(own, slots.used)}
+          used={slots.used}
+          total={own}
           waiting={p.waiting}
           stuck={line.backlog?.stuck}
-          size={8.5}
-          outline="var(--ink-3)"
         />
         <span class="text-ink-3 ml-auto whitespace-nowrap tabular-nums">
           {p.waiting > 0 ? `${count(p.waiting)} waiting` : `${count(p.running)} running`}

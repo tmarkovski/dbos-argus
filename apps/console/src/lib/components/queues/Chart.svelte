@@ -154,7 +154,7 @@
 
   <div
     bind:clientWidth={chartWidth}
-    class="relative -mx-2 [--labels:0px] md:[--labels:244px]"
+    class="relative -mx-2 [--labels:0px] md:[--labels:308px]"
     style:padding-top="{HEAD}px"
   >
     <!-- Behind the rows: the grid, and the time that is still to come. -->

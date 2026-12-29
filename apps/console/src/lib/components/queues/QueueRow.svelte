@@ -73,10 +73,6 @@
     return { ...line.remark, place: beside(line.remark.text, about, width, "before") };
   });
 
-  const limit = $derived(line.slots.total ?? line.slots.perWorker);
-  // More run than one worker takes when there are several workers.
-  const total = $derived(limit === null ? null : Math.max(limit, line.slots.used));
-
   function find(ms: number, reach: number): Point | null {
     if (line.backlog && waiting && ms <= now + reach) {
       const { oldest, count: n } = line.backlog;
@@ -133,19 +129,8 @@
       >
     </span>
     <span class="text-ink-3 flex h-[18px] items-center justify-between gap-2 text-xs whitespace-nowrap tabular-nums">
-      {#if total !== null && total > 10}
-        <span>{count(line.slots.used)} of {count(total)} slots</span>
-      {:else}
-        {@const many = total !== null && total > 7}
-        <QueueSlots
-          used={total === null ? 0 : line.slots.used}
-          {total}
-          size={many ? 6.5 : 8.5}
-          gap={many ? 2.25 : 3.5}
-          outline="var(--ink-3)"
-        />
-      {/if}
-      <span>{line.note}</span>
+      <QueueSlots used={line.slots.used} total={line.slots.total ?? line.slots.perWorker} />
+      <span class="truncate">{line.note}</span>
     </span>
   </span>
 </span>
