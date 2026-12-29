@@ -18,6 +18,13 @@ from .common import _pause, audit, log_event, maybe_fail
 
 
 @DBOS.step()
+def pick_recipient_count() -> int:
+    """A step, so that a restarted worker sends the campaign to as many recipients
+    as the one before it began with."""
+    return random.randint(5, 15)
+
+
+@DBOS.step()
 def render_template(campaign_id: str, recipient: str) -> str:
     _pause(0.3, 1.5)
     return f"<email campaign={campaign_id} to={recipient}>"
@@ -39,7 +46,7 @@ def deliver_message(campaign_id: str, recipient: str) -> dict:
 @DBOS.workflow()
 def send_campaign(campaign_id: str, recipient_count: int | None = None) -> dict:
     if recipient_count is None:
-        recipient_count = random.randint(5, 15)
+        recipient_count = pick_recipient_count()
     audit(f"campaign-start:{campaign_id}:{recipient_count}")
 
     recipients = [f"user{i}@demo.example" for i in range(recipient_count)]

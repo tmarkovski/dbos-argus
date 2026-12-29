@@ -49,6 +49,14 @@ def reject_return(order_id: str) -> dict:
     return {"order_id": order_id, "rejected": True}
 
 
+@DBOS.step()
+def auto_decide() -> bool:
+    """Approve half of the returns that nobody answered, so the dashboard sees both
+    branches. It has to be a step: a restarted worker runs the workflow again from
+    the top, and a new throw of the dice could send it down the other branch."""
+    return random.random() < 0.5
+
+
 @DBOS.workflow()
 def issue_refund(order_id: str, amount: float) -> dict:
     audit(f"refund-start:{order_id}")
@@ -69,8 +77,8 @@ def process_return(order_id: str) -> dict:
 
     approval = DBOS.recv(topic=RETURN_APPROVAL_TOPIC, timeout_seconds=RETURN_APPROVAL_TIMEOUT_SEC)
     if approval is None:
-        # No human in the loop: auto-decide so the dashboard sees both branches.
-        approved = random.random() < 0.5
+        # No human in the loop.
+        approved = auto_decide()
         log_event(f"return-auto-decision:{order_id}:approved={approved}")
     else:
         approved = bool(approval.get("approved", True)) if isinstance(approval, dict) else True

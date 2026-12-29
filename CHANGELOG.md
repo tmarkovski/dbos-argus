@@ -64,6 +64,8 @@ runs by the call that started them, and shows what a run was doing over time.
 ### Fixed
 - The sample app, and with it the demo image, runs as one application version.
   The campaigns that its cart sweep starts used to wait forever for a worker.
+- The sample app's `process_return` and `send_campaign` roll their dice in a step,
+  so a restarted worker takes the same path again. DBOS used to reject such runs.
 
 ## [0.0.43] - 2026-12-19
 
