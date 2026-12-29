@@ -56,6 +56,8 @@ runs by the call that started them, and shows what a run was doing over time.
 - The time range is one of 1 hour, 24 hours, 7 days or 30 days on every screen,
   in place of the date range picker. The overview opens on the last hour, and
   keeps the range you pick until the browser tab is closed.
+- The theme is System, Light or Dark, from a menu in the top bar. System is the
+  default, and follows your operating system as it switches.
 - The list of runs is split into unfinished, failed and finished, in place of the
   status checkboxes. Runs that are alike share a line, which also takes the place
   of hiding scheduled runs. Runs that another run started are found by search and

@@ -22,14 +22,17 @@
       })();
     </script>
     <script>
+      // Before the first paint, so that dark mode doesn't flash white. From then
+      // on it is up to lib/theme.svelte.ts.
       (function () {
+        var stored = null;
         try {
-          var stored = localStorage.getItem("theme");
-          var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-          if (stored === "dark" || (stored === null && prefersDark)) {
-            document.documentElement.classList.add("dark");
-          }
+          stored = localStorage.getItem("theme");
         } catch (e) {}
+        var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        if (stored === "dark" || (stored !== "light" && prefersDark)) {
+          document.documentElement.classList.add("dark");
+        }
       })();
     </script>
     %sveltekit.head%

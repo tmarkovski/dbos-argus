@@ -27,3 +27,24 @@ test("the overview opens on the last hour, then on the range that was picked las
   await page.goto("/");
   await expect(page).toHaveURL(/#\/\?range=7d$/);
 });
+
+test("the theme follows the system until one is picked, and the pick is kept", async ({ page }) => {
+  const html = page.locator("html");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Theme: System" })).toBeVisible();
+  await expect(html).not.toHaveClass(/dark/);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(html).toHaveClass(/dark/);
+
+  await page.getByRole("button", { name: "Theme: System" }).click();
+  await page.getByRole("menuitemradio", { name: "Light" }).click();
+  await expect(html).not.toHaveClass(/dark/);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Theme: Light" })).toBeVisible();
+  await expect(html).not.toHaveClass(/dark/);
+
+  await page.getByRole("button", { name: "Theme: Light" }).click();
+  await page.getByRole("menuitemradio", { name: "System" }).click();
+  await expect(html).toHaveClass(/dark/);
+});

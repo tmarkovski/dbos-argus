@@ -1,8 +1,5 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import Moon from "@lucide/svelte/icons/moon";
-  import Sun from "@lucide/svelte/icons/sun";
-  import { onMount } from "svelte";
   import type { RunList } from "$lib/api";
   import { getConnectionIndicatorState } from "$lib/connection-diagnostics";
   import { connectionState } from "$lib/connection-state.svelte";
@@ -12,6 +9,7 @@
   import GithubLink from "./GithubLink.svelte";
   import Glyph from "./Glyph.svelte";
   import SearchIcon from "./SearchIcon.svelte";
+  import ThemeMenu from "./ThemeMenu.svelte";
 
   let { pathname }: { pathname: string } = $props();
 
@@ -54,21 +52,6 @@
   const connection = $derived(getConnectionIndicatorState(connectionState));
   // No reading yet and no failure either: the first one is on its way.
   const connecting = $derived(connectionState.health === null && !connectionState.fetchError);
-
-  let dark = $state(false);
-  onMount(() => {
-    dark = document.documentElement.classList.contains("dark");
-  });
-
-  function toggleTheme() {
-    dark = !dark;
-    document.documentElement.classList.toggle("dark", dark);
-    try {
-      localStorage.setItem("theme", dark ? "dark" : "light");
-    } catch {
-      // Storage can be unavailable, as in private mode. The choice lasts until reload.
-    }
-  }
 </script>
 
 <header
@@ -135,15 +118,7 @@
     </button>
     <div class="-mr-2 flex flex-none items-center">
       <GithubLink />
-      <button
-        type="button"
-        onclick={toggleTheme}
-        title={dark ? "Switch to light mode" : "Switch to dark mode"}
-        aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-        class="text-ink-2 hover:text-ink flex size-9 items-center justify-center rounded-lg"
-      >
-        {#if dark}<Sun class="size-4" />{:else}<Moon class="size-4" />{/if}
-      </button>
+      <ThemeMenu />
     </div>
   </div>
 </header>
