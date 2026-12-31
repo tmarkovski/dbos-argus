@@ -29,10 +29,11 @@ describe("links", () => {
     expect(decodeURIComponent(page.pathname.split("/")[2])).toBe("jobs/nightly?#1");
     expect(page.searchParams.get("range")).toBe("30d");
 
-    const runs = parse(runsHref({ queue: "a&b", version: "1.0+x", show: "failed" }));
+    const runs = parse(runsHref({ queue: "a&b", version: "1.0+x", app: "billing/eu", show: "failed" }));
     expect(Object.fromEntries(runs.searchParams)).toEqual({
       queue: "a&b",
       version: "1.0+x",
+      app: "billing/eu",
       show: "failed",
     });
     expect(parse(queuesHref({ schedule: "every 5" })).searchParams.get("schedule")).toBe("every 5");

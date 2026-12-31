@@ -202,6 +202,19 @@ async def read_application_versions(conn: AsyncConnection, p: str) -> list[Appli
     ]
 
 
+async def read_application_names(conn: AsyncConnection, p: str) -> list[str]:
+    """Every application that registered a version, which DBOS does when it launches."""
+    rows = await conn.execute(
+        text(
+            f"""
+            SELECT DISTINCT application_name FROM {p}application_versions
+            WHERE application_name IS NOT NULL
+            """
+        )
+    )
+    return sorted(r.application_name for r in rows)
+
+
 async def read_failures(conn: AsyncConnection, p: str, query: OverviewQuery) -> list[FailureRow]:
     rows = (
         await conn.execute(

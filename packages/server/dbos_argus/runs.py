@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from .db import run_reads
-from .db.common import read_application_versions
+from .db.common import read_application_names, read_application_versions
 from .db.rows import ApplicationVersionRow, StepRow
 from .db.run_reads import (
     MessageRow,
@@ -59,6 +59,7 @@ class RunRow(BaseModel):
     partition: str | None
     priority: int | None
     version: str | None
+    application_name: str | None
     created_ms: int
     started_ms: int | None
     completed_ms: int | None
@@ -132,6 +133,8 @@ class RunList(BaseModel):
     finished: RunSection
     unread: list[UnreadMessage]
     versions: list[str]
+    # Every application sharing the database, whichever one the list is about.
+    applications: list[str]
     deploys: list[tuple[str, int]]
     # Workflow name -> how long it usually takes, for the unfinished ones.
     usual: dict[str, Usual]
@@ -156,6 +159,7 @@ class RunListRows:
     messages: list[MessageRow] = field(default_factory=list)
     reruns: Mapping[str, RerunRow] = field(default_factory=dict)
     versions: list[ApplicationVersionRow] = field(default_factory=list)
+    applications: list[str] = field(default_factory=list)
     matched_messages: Mapping[str, str] = field(default_factory=dict)
     searched_since_ms: int | None = None
 
@@ -236,6 +240,7 @@ async def _read_details(
             [r.workflow_uuid for r in [*rows.failed, *addressed] if r.status in ERROR_STATUSES],
         ),
         versions=await read_application_versions(conn, p),
+        applications=await read_application_names(conn, p),
         matched_messages=rows.matched_messages,
         searched_since_ms=rows.searched_since_ms,
     )
@@ -367,6 +372,7 @@ class _Builder:
             partition=r.queue_partition_key,
             priority=r.priority,
             version=r.application_version,
+            application_name=r.application_name,
             created_ms=r.created_ms,
             started_ms=r.dispatched_ms,
             completed_ms=r.completed_ms,
@@ -534,7 +540,12 @@ def group_by_queued(
 
 
 def build_run_list(
-    range_: OverviewRange, since_ms: int, rows: RunListRows, usual: UsualTimes, now_ms: int
+    range_: OverviewRange,
+    since_ms: int,
+    rows: RunListRows,
+    usual: UsualTimes,
+    now_ms: int,
+    application_name: str | None = None,
 ) -> RunList:
     build = _Builder(rows, now_ms)
     queued_runs, queued_folds, queued_shown = build.queued()
@@ -549,6 +560,12 @@ def build_run_list(
     addressed = {r.workflow_uuid: r for r in rows.addressed}
     unfinished = [*rows.executing, *(q.run for q in rows.queued)]
     names = {r.name for r in unfinished}
+    # As in latest_version, one without an application belongs to all of them.
+    versions = [
+        v
+        for v in rows.versions
+        if application_name is None or v.application_name in (application_name, None)
+    ]
     return RunList(
         range=range_,
         since_ms=since_ms,
@@ -581,9 +598,10 @@ def build_run_list(
             for m in rows.unread
             if m.workflow_uuid in addressed
         ],
-        versions=[v.version for v in rows.versions],
+        versions=[v.version for v in versions],
+        applications=rows.applications,
         deploys=[
-            (v.version, v.deployed_ms) for v in reversed(rows.versions) if v.deployed_ms >= since_ms
+            (v.version, v.deployed_ms) for v in reversed(versions) if v.deployed_ms >= since_ms
         ],
         usual={k: v for k, v in usual.workflows.items() if k in names},
         searched_since_ms=rows.searched_since_ms,

@@ -3,6 +3,7 @@
   import { page } from "$app/state";
   import type { Live, RunList } from "$lib/api";
   import { clock } from "$lib/clock.svelte";
+  import ApplicationControl from "$lib/components/ApplicationControl.svelte";
   import Glyph from "$lib/components/Glyph.svelte";
   import Loading from "$lib/components/Loading.svelte";
   import Page from "$lib/components/Page.svelte";
@@ -27,6 +28,7 @@
     name: search.get("name"),
     queue: search.get("queue"),
     version: search.get("version"),
+    app: search.get("app"),
     range: parseRange(search.get("range")),
     show: SHOWS.find((s) => s === search.get("show")) ?? null,
   });
@@ -36,7 +38,7 @@
   const FIRST_PAGE = 60;
   const MOST = 500;
   let finishedLimit = $state(FIRST_PAGE);
-  const question = $derived(JSON.stringify([filters.q, filters.name, filters.queue, filters.version, filters.range]));
+  const question = $derived(JSON.stringify([filters.q, filters.name, filters.queue, filters.version, filters.app, filters.range]));
   $effect(() => {
     void question;
     finishedLimit = FIRST_PAGE;
@@ -48,6 +50,7 @@
     name: filters.name,
     queue_name: filters.queue,
     version: filters.version,
+    application_name: filters.app,
     finished_limit: finishedLimit,
   }));
   const liveChannel = useChannel<Live>("live");
@@ -97,7 +100,8 @@
         unreadMatches(m, filters.q) &&
         (filters.name === null || m.run.name === filters.name) &&
         (filters.queue === null || m.run.queue_name === filters.queue) &&
-        (filters.version === null || m.run.version === filters.version),
+        (filters.version === null || m.run.version === filters.version) &&
+        (filters.app === null || m.run.application_name === filters.app),
     ),
   );
   const total = $derived(list ? list.unfinished.count + list.failed.count + list.finished.count : 0);
@@ -111,6 +115,9 @@
           : list[filters.show].count === 0),
   );
 
+  // Offered as a choice only when there is one to make.
+  const applications = $derived((list?.applications.length ?? 0) > 1 ? list!.applications : []);
+
   const narrowed = $derived(
     [
       { label: "Workflow", value: filters.name, title: filters.name, href: but({ name: null }) },
@@ -120,6 +127,13 @@
         value: filters.version === null ? null : shortVersion(filters.version),
         title: filters.version,
         href: but({ version: null }),
+      },
+      {
+        label: "Application",
+        // The control above shows it, unless it has no such application.
+        value: filters.app !== null && applications.includes(filters.app) ? null : filters.app,
+        title: filters.app,
+        href: but({ app: null }),
       },
     ].filter((f) => f.value !== null),
   );
@@ -133,7 +147,7 @@
       finished: `No run finished in ${where}`,
       unread: `Every message sent in ${where} was read`,
     };
-    const of = narrowed.length > 0 ? " that fits these filters" : "";
+    const of = narrowed.length > 0 || filters.app !== null ? " that fits these filters" : "";
     return filters.show === null ? `No run${of} in ${where}.` : `${what[filters.show]}${of ? `, or none${of}` : ""}.`;
   });
 </script>
@@ -171,6 +185,12 @@
     </div>
     <RangeControl range={filters.range} href={(range) => but({ range })} />
   </div>
+
+  {#if applications.length > 0}
+    <div class="mt-5">
+      <ApplicationControl {applications} picked={filters.app} href={(app) => but({ app })} />
+    </div>
+  {/if}
 
   <form
     onsubmit={(e) => {

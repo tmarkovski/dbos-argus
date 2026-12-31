@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > **Tested against DBOS 3.9.0.** See `tested_dbos_version` in `GET /version` and `dbos-argus --version`. Argus tracks the latest DBOS schema and does not aim for backward compatibility.
 
+### Added
+- **Runs of one application.** When several applications share a DBOS system
+  database, the Runs page offers them by name and lists the runs of the one you
+  pick. `/api/runs` takes it as `application_name`.
+
 ## [0.1.0] - 2026-12-29
 
 > **Tested against DBOS 3.9.0.** See `tested_dbos_version` in `GET /version` and `dbos-argus --version`. Argus tracks the latest DBOS schema and does not aim for backward compatibility. The minimum DBOS schema revision is unchanged (109), so any database that 0.0.41 can read still works.

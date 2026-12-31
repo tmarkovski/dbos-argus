@@ -6,6 +6,7 @@ export type RunFilters = {
   name?: string | null;
   queue?: string | null;
   version?: string | null;
+  app?: string | null;
   range?: Range | null;
   show?: "unfinished" | "failed" | "finished" | "unread" | null;
 };

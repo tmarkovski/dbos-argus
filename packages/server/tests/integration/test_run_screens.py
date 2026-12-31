@@ -19,7 +19,14 @@ from dbos_argus.db import run_reads
 from dbos_argus.db.base import ArgusDB
 from dbos_argus.db.run_reads import RunScope
 from dbos_argus.overview import build_overview, overview_query, read_unread
-from dbos_argus.runs import RunList, RunListRows, build_run_list, read_run_list, search_runs
+from dbos_argus.runs import (
+    RunList,
+    RunListRows,
+    RunSection,
+    build_run_list,
+    read_run_list,
+    search_runs,
+)
 from dbos_argus.usual import TimedCache, UsualTimes, usual_times
 from dbos_argus.workflow_page import (
     EMPTY_WORKFLOW_PAGE_ROWS,
@@ -188,6 +195,65 @@ async def test_run_list_scope(populated_db: DB) -> None:
     assert (crm.unfinished.count, crm.failed.count, crm.finished.count) == (3, 0, 0)
     assert (await runs(db, RunScope(version="1.0"))).unfinished.count == 3
     assert (await runs(db, RunScope(name="tick"))).finished.count == 4
+
+
+async def test_run_list_of_one_application(populated_db: DB) -> None:
+    db, _ = populated_db
+
+    def deployed(version: str, app: str | None, at: int) -> dict[str, object]:
+        return {
+            "version_id": version,
+            "version_name": version,
+            "version_timestamp": at,
+            "created_at": at,
+            "application_name": app,
+        }
+
+    await insert(
+        db,
+        "application_versions",
+        deployed("orders-1", "orders", T0 + 1),
+        deployed("billing-1", "billing", T0 + 2),
+        deployed("billing-2", "billing", T0 + 3),
+        deployed("shared-1", None, T0 + 4),
+    )
+    await insert(
+        db,
+        "workflow_status",
+        workflow("o-1", "PENDING", T0 + 1, application_name="orders"),
+        workflow("o-2", "SUCCESS", T0 + 2, application_name="orders", completed_at=T0 + 9),
+        workflow("b-1", "PENDING", T0 + 3, application_name="billing"),
+        workflow("b-2", "ERROR", T0 + 4, application_name="billing", error=error("no funds")),
+        workflow("nobody", "PENDING", T0 + 5),
+    )
+
+    async def listed(app: str | None, q: str = "") -> RunList:
+        return await main.fetch_runs(main.RunListParams(range="24h", application_name=app, q=q))
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(main, "db", db)
+        patch.setattr(main, "_now_ms", lambda: NOW)
+        orders, billing, every = await listed("orders"), await listed("billing"), await listed(None)
+        found, elsewhere = await listed("billing", "funds"), await listed("orders", "funds")
+
+    def ids(section: RunSection) -> set[str]:
+        return {r.workflow_id for r in section.runs}
+
+    assert ids(orders.unfinished) == {"o-1"}
+    assert ids(orders.finished) == {"o-2"}
+    assert orders.failed.count == 0
+    assert (billing.unfinished.count, billing.failed.count, billing.finished.count) == (1, 1, 0)
+    # A run that no application claimed is only in the full list.
+    assert {"o-1", "b-1", "nobody"} <= ids(every.unfinished)
+    assert {r.application_name for r in every.unfinished.runs} >= {"orders", "billing", None}
+
+    # The other application stays on offer, but its deploys are not this one's.
+    assert orders.applications == billing.applications == every.applications
+    assert set(orders.applications) >= {"billing", "orders"}
+    assert [v for v, _ in orders.deploys] == ["orders-1", "shared-1"]
+    assert [v for v, _ in billing.deploys] == ["billing-1", "billing-2", "shared-1"]
+
+    assert (found.failed.count, elsewhere.failed.count) == (1, 0)
 
 
 async def test_search_looks_inside_payloads(populated_db: DB) -> None:

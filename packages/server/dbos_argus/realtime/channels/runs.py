@@ -1,7 +1,7 @@
 """`runs` channel — pushes `GET /api/runs` payloads.
 
 Params are the query params of that route: `{range, q, name, queue_name, version,
-finished_limit}`, all optional.
+application_name, finished_limit}`, all optional.
 """
 
 from __future__ import annotations
