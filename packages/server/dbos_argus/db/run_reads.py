@@ -148,6 +148,7 @@ class RunScope:
     name: str | None = None
     queue_name: str | None = None
     version: str | None = None
+    application_name: str | None = None
 
     @property
     def sql(self) -> str:
@@ -155,6 +156,7 @@ class RunScope:
             "name": self.name,
             "queue_name": self.queue_name,
             "application_version": self.version,
+            "application_name": self.application_name,
         }
         return "".join(f" AND ws.{c} = :scope_{c}" for c, v in columns.items() if v is not None)
 
@@ -164,6 +166,7 @@ class RunScope:
             "scope_name": self.name,
             "scope_queue_name": self.queue_name,
             "scope_application_version": self.version,
+            "scope_application_name": self.application_name,
         }
         return {k: v for k, v in values.items() if v is not None}
 

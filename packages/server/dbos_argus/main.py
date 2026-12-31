@@ -1038,6 +1038,7 @@ class RunListParams(BaseModel):
     name: str | None = None
     queue_name: str | None = None
     version: str | None = None
+    application_name: str | None = None
     finished_limit: int = Field(default=60, ge=1, le=500)
 
 
@@ -1045,7 +1046,10 @@ async def fetch_runs(params: RunListParams) -> RunList:
     now_ms = _now_ms()
     since_ms = range_since_ms(params.range, now_ms)
     scope = run_reads.RunScope(
-        name=params.name, queue_name=params.queue_name, version=params.version
+        name=params.name,
+        queue_name=params.queue_name,
+        version=params.version,
+        application_name=params.application_name,
     )
     # The console shows the end of a long ID as "…d2547a97", which people paste back.
     query = (params.q or "").strip(" …")
@@ -1056,7 +1060,8 @@ async def fetch_runs(params: RunListParams) -> RunList:
             read_run_list, scope, since_ms, params.finished_limit, missing=RunListRows()
         )
     )
-    return build_run_list(params.range, since_ms, rows, await fetch_usual(now_ms), now_ms)
+    usual = await fetch_usual(now_ms)
+    return build_run_list(params.range, since_ms, rows, usual, now_ms, params.application_name)
 
 
 @app.get("/api/runs")

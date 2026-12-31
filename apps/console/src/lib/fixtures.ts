@@ -283,6 +283,7 @@ export const row = (r: Partial<RunRow> = {}): RunRow => ({
   partition: null,
   priority: 0,
   version: "1.45.0",
+  application_name: null,
   created_ms: NOW - HOUR,
   started_ms: NOW - HOUR,
   completed_ms: NOW - HOUR + 5 * SECOND,

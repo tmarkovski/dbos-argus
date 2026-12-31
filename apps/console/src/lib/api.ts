@@ -289,6 +289,7 @@ export type RunRow = {
   partition: string | null;
   priority: number | null;
   version: string | null;
+  application_name: string | null;
   created_ms: number;
   started_ms: number | null;
   completed_ms: number | null;
@@ -344,6 +345,7 @@ export type RunList = {
   finished: RunSection;
   unread: UnreadMessage[];
   versions: string[];
+  applications: string[];
   deploys: [string, number][];
   usual: Record<string, Usual>;
   searched_since_ms: number | null;
