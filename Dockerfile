@@ -19,9 +19,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 
 RUN if [ -n "$ARGUS_VERSION" ]; then \
-      pip install "dbos-argus==${ARGUS_VERSION}"; \
+      pip install "dbos-argus[aws]==${ARGUS_VERSION}"; \
     else \
-      pip install dbos-argus; \
+      pip install "dbos-argus[aws]"; \
     fi
 
 EXPOSE 8090

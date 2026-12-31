@@ -14,8 +14,14 @@ from collections.abc import Iterator
 import pytest
 from click.testing import CliRunner
 from dbos_argus import cli
+from dbos_argus.settings import Settings
 
-_EXPORTED = ("ARGUS_DATABASE_URL", "ARGUS_DBOS_SYSTEM_SCHEMA", "ARGUS_CORS_ORIGINS")
+_EXPORTED = (
+    "ARGUS_DATABASE_URL",
+    "ARGUS_DBOS_SYSTEM_SCHEMA",
+    "ARGUS_AWS_IAM_AUTH",
+    "ARGUS_CORS_ORIGINS",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -89,3 +95,23 @@ def test_valid_schema_flag_is_exported_and_the_server_starts(served: list) -> No
     assert result.exit_code == 0, result.output
     assert os.environ["ARGUS_DBOS_SYSTEM_SCHEMA"] == "dbosify_default"
     assert len(served) == 1
+
+
+def test_iam_auth_flag_reaches_the_settings(served: list) -> None:
+    result = CliRunner().invoke(
+        cli.main, ["--db-url", "postgresql://argus@db.example.com/app", "--aws-iam-auth"]
+    )
+    assert result.exit_code == 0, result.output
+    assert Settings().aws_iam_auth is True
+    assert len(served) == 1
+
+
+def test_iam_auth_without_tls_is_a_usage_error(served: list) -> None:
+    result = CliRunner().invoke(
+        cli.main,
+        ["--db-url", "postgresql://argus@db.example.com/app?sslmode=disable", "--aws-iam-auth"],
+    )
+    assert result.exit_code == 2
+    assert "ARGUS_AWS_IAM_AUTH" in result.output
+    assert "sslmode" in result.output
+    assert served == []

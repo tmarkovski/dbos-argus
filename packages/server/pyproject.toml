@@ -19,6 +19,10 @@ dependencies = [
   "croniter>=6.2.4",
 ]
 
+[project.optional-dependencies]
+# Signing in to Amazon RDS and Aurora with an IAM token.
+aws = ["botocore>=1.34.0"]
+
 [project.scripts]
 dbos-argus = "dbos_argus.cli:main"
 

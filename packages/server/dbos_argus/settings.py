@@ -1,9 +1,12 @@
 import re
+from importlib.util import find_spec
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, unquote, urlencode, urlparse, urlunparse
 
-from pydantic import field_validator
+from pydantic import ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from .aws import rds_iam_password
 
 
 def _parse_libpq_options(opts: str) -> dict[str, str]:
@@ -22,11 +25,17 @@ def _is_azure_postgres_host(hostname: str | None) -> bool:
 # identifiers past 63 bytes, which would silently point Argus at another schema.
 _PLAIN_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,62}")
 
+# The values of `sslmode` that never fall back to an unencrypted connection.
+_TLS_MODES = ("require", "verify-ca", "verify-full")
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="ARGUS_", env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+asyncpg://argus:argus@localhost:5432/argus"
+    # Sign in to Amazon RDS or Aurora with a short-lived IAM token, made from the
+    # AWS credentials Argus runs with, instead of the password in the URL.
+    aws_iam_auth: bool = False
     # Argus is an unauthenticated read-only dev tool, typically bound to
     # localhost. The default opens CORS / WebSocket origins so the bundled
     # console works on any port and any custom Vite dev port works without
@@ -68,6 +77,28 @@ class Settings(BaseSettings):
             return "sqlite+aiosqlite://" + v[len("sqlite://") :]
         return v
 
+    @field_validator("aws_iam_auth")
+    @classmethod
+    def _require_what_iam_auth_needs(cls, v: bool, info: ValidationInfo) -> bool:
+        # A database_url that is itself invalid is missing here, and reported anyway.
+        url = info.data.get("database_url")
+        if not v or url is None:
+            return v
+        parsed = urlparse(url)
+        if not parsed.scheme.startswith("postgresql"):
+            raise ValueError("aws_iam_auth needs a Postgres database_url")
+        if not parsed.hostname or not parsed.username:
+            raise ValueError("aws_iam_auth needs a host and a user in database_url")
+        sslmode = dict(parse_qsl(parsed.query)).get("sslmode", "require")
+        if sslmode not in _TLS_MODES:
+            raise ValueError(
+                f"aws_iam_auth sends a token that must be encrypted, so sslmode has to be "
+                f"one of {', '.join(_TLS_MODES)}; got {sslmode!r}"
+            )
+        if find_spec("botocore") is None:
+            raise ValueError("aws_iam_auth needs botocore: pip install 'dbos-argus[aws]'")
+        return v
+
     @field_validator("dbos_system_schema")
     @classmethod
     def _require_plain_identifier(cls, v: str) -> str:
@@ -105,6 +136,12 @@ class Settings(BaseSettings):
             # without an extra query param, while still letting explicit
             # sslmode=... override this default.
             connect_args["ssl"] = "require"
+
+        if self.aws_iam_auth and parsed.hostname and parsed.username:
+            connect_args.setdefault("ssl", "require")
+            connect_args["password"] = rds_iam_password(
+                parsed.hostname, parsed.port or 5432, unquote(parsed.username)
+            )
 
         cleaned = urlunparse(parsed._replace(query=urlencode(params)))
         return cleaned, connect_args

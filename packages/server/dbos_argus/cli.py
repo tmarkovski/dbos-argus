@@ -64,6 +64,15 @@ def _version_message() -> str:
     ),
 )
 @click.option(
+    "--aws-iam-auth",
+    is_flag=True,
+    envvar="ARGUS_AWS_IAM_AUTH",
+    help=(
+        "Sign in to Amazon RDS or Aurora with an IAM token instead of a password. "
+        "Needs the `aws` extra. Also reads ARGUS_AWS_IAM_AUTH."
+    ),
+)
+@click.option(
     "--host",
     default="127.0.0.1",
     show_default=True,
@@ -103,6 +112,7 @@ def _version_message() -> str:
 def main(
     db_url: str | None,
     dbos_system_schema: str | None,
+    aws_iam_auth: bool,
     host: str,
     port: int,
     log_level: str,
@@ -115,6 +125,8 @@ def main(
         os.environ["ARGUS_DATABASE_URL"] = db_url
     if dbos_system_schema:
         os.environ["ARGUS_DBOS_SYSTEM_SCHEMA"] = dbos_system_schema
+    if aws_iam_auth:
+        os.environ["ARGUS_AWS_IAM_AUTH"] = "true"
     if cors_origins:
         os.environ["ARGUS_CORS_ORIGINS"] = cors_origins
     os.environ["ARGUS_LOG_LEVEL"] = log_level.upper()
